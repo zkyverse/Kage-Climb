@@ -17,6 +17,13 @@ export interface QrisTargetItem {
   itemName: string;
   description: string;
   priceIdr: number;
+  originalPriceIdr?: number;
+  discountPercent?: number;
+  bundleSkinId?: string;
+  bundleEmoteId?: string;
+  isGift?: boolean;
+  recipientUid?: string;
+  recipientUsername?: string;
   icon?: string;
   previewNode?: React.ReactNode;
 }
@@ -25,6 +32,7 @@ const ITEM_TYPE_LABELS: Record<QrisItemType, string> = {
   emote: 'EMOTE',
   skin: 'SKIN EKSKLUSIF',
   nick_style: 'GAYA NICK',
+  bundle: 'PAKET BUNDEL',
 };
 
 interface QrisPurchaseModalProps {
@@ -64,12 +72,18 @@ export const QrisPurchaseModal: React.FC<QrisPurchaseModalProps> = ({
   if (!resolvedItem) return null;
 
   const typeLabel = ITEM_TYPE_LABELS[resolvedItem.itemType];
-  const alreadyPending = pendingOrders.some(
-    (o) =>
-      o.status === 'pending' &&
-      o.itemType === resolvedItem.itemType &&
-      o.itemId === resolvedItem.itemId
+  const hasDiscount = Boolean(
+    resolvedItem.originalPriceIdr && resolvedItem.originalPriceIdr > resolvedItem.priceIdr
   );
+  const alreadyPending =
+    !resolvedItem.isGift &&
+    pendingOrders.some(
+      (o) =>
+        o.status === 'pending' &&
+        !o.isGift &&
+        o.itemType === resolvedItem.itemType &&
+        o.itemId === resolvedItem.itemId
+    );
 
   const handleSubmit = async () => {
     if (!profile) {
@@ -86,12 +100,19 @@ export const QrisPurchaseModal: React.FC<QrisPurchaseModalProps> = ({
           itemId: resolvedItem.itemId,
           itemName: resolvedItem.itemName,
           amountIdr: resolvedItem.priceIdr,
+          bundleSkinId: resolvedItem.bundleSkinId,
+          bundleEmoteId: resolvedItem.bundleEmoteId,
+          isGift: resolvedItem.isGift,
+          recipientUid: resolvedItem.recipientUid,
+          recipientUsername: resolvedItem.recipientUsername,
         },
         senderNote
       );
       setMsg({
         type: 'ok',
-        text: `Permintaan terkirim! Game Master akan mengecek transfer & membuka ${resolvedItem.itemName}.`,
+        text: resolvedItem.isGift
+          ? `Gift terkirim ke antrean! Game Master akan mengecek transfer & membuka ${resolvedItem.itemName} untuk ${resolvedItem.recipientUsername}.`
+          : `Permintaan terkirim! Game Master akan mengecek transfer & membuka ${resolvedItem.itemName}.`,
       });
       setSenderNote('');
       onSubmitted();
@@ -118,7 +139,7 @@ export const QrisPurchaseModal: React.FC<QrisPurchaseModalProps> = ({
           <div className="flex items-center gap-2">
             <QrCode className="h-4 w-4 text-[#ffd43b]" />
             <span className="font-pixel text-[10px] text-[#fff3bf]">
-              BELI {typeLabel} · QRIS
+              {resolvedItem.isGift ? `GIFT ${typeLabel}` : `BELI ${typeLabel}`} · QRIS
             </span>
           </div>
           <button
@@ -132,6 +153,15 @@ export const QrisPurchaseModal: React.FC<QrisPurchaseModalProps> = ({
         </div>
 
         <div className="max-h-[82vh] space-y-3 overflow-y-auto p-4">
+          {resolvedItem.isGift && resolvedItem.recipientUsername && (
+            <div className="flex items-center justify-center gap-2 rounded-lg border border-pink-400/50 bg-pink-950/40 px-3 py-1.5 text-[11px] font-bold text-pink-100">
+              <span>🎁</span>
+              <span>
+                Untuk Pemain: <strong className="text-[#ffd43b]">{resolvedItem.recipientUsername}</strong>
+              </span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#221238] px-3 py-2">
             <div className="flex min-w-0 items-center gap-2.5">
               {resolvedItem.previewNode ? (
@@ -146,8 +176,20 @@ export const QrisPurchaseModal: React.FC<QrisPurchaseModalProps> = ({
                 <div className="text-[10px] text-[#cbb6e2]">{resolvedItem.description}</div>
               </div>
             </div>
-            <div className="shrink-0 font-pixel text-[10px] text-[#63e6be]">
-              {formatRupiah(resolvedItem.priceIdr)}
+            <div className="shrink-0 text-right">
+              {hasDiscount && resolvedItem.originalPriceIdr && (
+                <div className="text-[9px] font-bold text-[#ff8787] line-through">
+                  {formatRupiah(resolvedItem.originalPriceIdr)}
+                </div>
+              )}
+              <div className="font-pixel text-[10px] text-[#63e6be]">
+                {formatRupiah(resolvedItem.priceIdr)}
+              </div>
+              {hasDiscount && resolvedItem.discountPercent ? (
+                <span className="mt-0.5 inline-block rounded bg-[#e03131] px-1 py-0.5 text-[8px] font-bold text-white">
+                  -{resolvedItem.discountPercent}%
+                </span>
+              ) : null}
             </div>
           </div>
 

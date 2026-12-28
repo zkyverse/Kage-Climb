@@ -16,6 +16,13 @@ export type BuiltinSkinId =
   | 'malaikat_cahaya'
   | 'raja_kematian'
   | 'sutra_noir'
+  | 'ksatria_es'
+  | 'phoenix_bara'
+  | 'viper_racun'
+  | 'kaisar_naga_emas'
+  | 'samurai_bulan_darah'
+  | 'malaikat_jatuh'
+  | 'kaisar_emas_50'
   | 'gm_creator';
 
 export type NinjaSkinId = string;
@@ -39,7 +46,10 @@ export type SkinHeadgearId =
   | 'moon_crescent'
   | 'samurai_crest'
   | 'kitsune_ears'
-  | 'void_crown';
+  | 'void_crown'
+  | 'dragon_horns_gold'
+  | 'crimson_moon'
+  | 'ice_crown';
 
 export type SkinFaceId =
   | 'classic'
@@ -47,7 +57,8 @@ export type SkinFaceId =
   | 'santa_beard'
   | 'glasses'
   | 'glow_eyes'
-  | 'gold_mask';
+  | 'gold_mask'
+  | 'viper_mask';
 
 export type SkinScarfId =
   | 'short'
@@ -58,7 +69,9 @@ export type SkinScarfId =
   | 'angel_wings'
   | 'demon_wings'
   | 'soul_cloak'
-  | 'silk_drape';
+  | 'silk_drape'
+  | 'fallen_wings'
+  | 'phoenix_wings';
 
 export type SkinAuraId =
   | 'none'
@@ -71,7 +84,12 @@ export type SkinAuraId =
   | 'angel_light'
   | 'hellfire'
   | 'midnight_stars'
-  | 'champagne_glint';
+  | 'champagne_glint'
+  | 'frost_shards'
+  | 'sakura'
+  | 'venom_mist'
+  | 'blood_moon'
+  | 'imperial_gold';
 
 export interface SkinParts {
   headgear: SkinHeadgearId;
@@ -104,6 +122,8 @@ export interface NinjaSkinDef {
   rarityColor: string;
   currency: SkinCurrency;
   price: number;
+  defaultDiscountPrice?: number;
+  unlockLevel?: number;
   description: string;
   yearBadge?: string;
   specialFeature?: 'antlers' | 'dragon' | 'celestial' | 'gm_avatar';
@@ -112,6 +132,44 @@ export interface NinjaSkinDef {
   isCustom?: boolean;
   gmOnly?: boolean;
   active?: boolean;
+}
+
+export interface SkinPriceOverride {
+  currency?: SkinCurrency;
+  price?: number;
+  discountPrice?: number | null;
+  discountEnabled?: boolean;
+  active?: boolean;
+}
+
+export interface ResolvedSkinPricing {
+  currency: SkinCurrency;
+  originalPrice: number;
+  finalPrice: number;
+  hasDiscount: boolean;
+  discountPercent: number;
+  active: boolean;
+}
+
+export interface ShopBundleDef {
+  id: string;
+  name: string;
+  skinId: NinjaSkinId;
+  emoteId: string;
+  currency: SkinCurrency;
+  originalPrice: number;
+  finalPrice: number;
+  badge?: string;
+  description?: string;
+  active: boolean;
+}
+
+export interface ResolvedBundlePricing {
+  currency: SkinCurrency;
+  originalPrice: number;
+  finalPrice: number;
+  hasDiscount: boolean;
+  discountPercent: number;
 }
 
 export const HEADGEAR_OPTIONS: Array<{ id: SkinHeadgearId; label: string }> = [
@@ -131,6 +189,9 @@ export const HEADGEAR_OPTIONS: Array<{ id: SkinHeadgearId; label: string }> = [
   { id: 'samurai_crest', label: 'Jambul Samurai' },
   { id: 'kitsune_ears', label: 'Telinga Rubah' },
   { id: 'void_crown', label: 'Mahkota Kegelapan' },
+  { id: 'dragon_horns_gold', label: 'Tanduk Naga Emas' },
+  { id: 'crimson_moon', label: 'Sabit Bulan Darah' },
+  { id: 'ice_crown', label: 'Mahkota Es' },
 ];
 
 export const FACE_OPTIONS: Array<{ id: SkinFaceId; label: string }> = [
@@ -140,6 +201,7 @@ export const FACE_OPTIONS: Array<{ id: SkinFaceId; label: string }> = [
   { id: 'glasses', label: 'Kacamata Keren' },
   { id: 'glow_eyes', label: 'Mata Menyala' },
   { id: 'gold_mask', label: 'Topeng Emas' },
+  { id: 'viper_mask', label: 'Topeng Viper' },
 ];
 
 export const SCARF_OPTIONS: Array<{ id: SkinScarfId; label: string }> = [
@@ -152,6 +214,8 @@ export const SCARF_OPTIONS: Array<{ id: SkinScarfId; label: string }> = [
   { id: 'demon_wings', label: 'Sayap Iblis' },
   { id: 'soul_cloak', label: 'Jubah Roh' },
   { id: 'silk_drape', label: 'Selendang Sutra' },
+  { id: 'fallen_wings', label: 'Sayap Malaikat Jatuh' },
+  { id: 'phoenix_wings', label: 'Sayap Phoenix' },
 ];
 
 export const AURA_OPTIONS: Array<{ id: SkinAuraId; label: string }> = [
@@ -166,6 +230,11 @@ export const AURA_OPTIONS: Array<{ id: SkinAuraId; label: string }> = [
   { id: 'hellfire', label: 'Api Neraka' },
   { id: 'midnight_stars', label: 'Bintang Malam' },
   { id: 'champagne_glint', label: 'Kilau Champagne' },
+  { id: 'frost_shards', label: 'Serpihan Es' },
+  { id: 'sakura', label: 'Kelopak Sakura' },
+  { id: 'venom_mist', label: 'Kabut Racun' },
+  { id: 'blood_moon', label: 'Bulan Darah' },
+  { id: 'imperial_gold', label: 'Emas Kaisar' },
 ];
 
 export const RARITY_META: Record<SkinRarity, { label: string; color: string }> = {
@@ -494,15 +563,16 @@ export const NINJA_SKINS: NinjaSkinDef[] = [
       scarfB: '#ffe066',
     },
   },
-  // --- 2 Exclusive Real-Money Demon Skins (Rp 15.000 via QRIS) ---
+  // --- 2 Exclusive Real-Money Demon Skins (Base Rp 15.000, default promo Rp 10.000 / 33% OFF) ---
   {
     id: 'iblis_merah',
     name: 'Iblis Merah',
     rarity: 'legend',
-    rarityLabel: 'Eksklusif · Rp 15rb',
+    rarityLabel: 'Eksklusif · QRIS',
     rarityColor: '#ff6b6b',
     currency: 'idr',
     price: 15000,
+    defaultDiscountPrice: 10000,
     description: 'Oni bertanduk merah menyala & sayap api neraka.',
     parts: { headgear: 'demon_horns_red', face: 'glow_eyes', scarf: 'demon_wings', aura: 'hellfire' },
     palette: {
@@ -525,10 +595,11 @@ export const NINJA_SKINS: NinjaSkinDef[] = [
     id: 'iblis_hitam',
     name: 'Iblis Hitam',
     rarity: 'legend',
-    rarityLabel: 'Eksklusif · Rp 15rb',
+    rarityLabel: 'Eksklusif · QRIS',
     rarityColor: '#da77f2',
     currency: 'idr',
     price: 15000,
+    defaultDiscountPrice: 10000,
     description: 'Raja iblis obsidian bertanduk tajam & bara ungu.',
     parts: { headgear: 'demon_horns_black', face: 'glow_eyes', scarf: 'demon_wings', aura: 'hellfire' },
     palette: {
@@ -624,6 +695,193 @@ export const NINJA_SKINS: NinjaSkinDef[] = [
       boots: '#f5efe2',
       scarfA: '#f5efe2',
       scarfB: '#c9a86a',
+    },
+  },
+  // --- New Recommended Epic (Crystal & Soul) ---
+  {
+    id: 'ksatria_es',
+    name: 'Ksatria Es',
+    rarity: 'epic',
+    rarityLabel: 'Epic · Crystal',
+    rarityColor: '#74c0fc',
+    currency: 'crystals',
+    price: 65,
+    description: 'Zirah kristal es permanen bermahkota beku & aura serpihan salju.',
+    parts: { headgear: 'ice_crown', face: 'glow_eyes', scarf: 'cape', aura: 'frost_shards' },
+    palette: {
+      suitDark: '#0a1d33',
+      suitMid: '#1a4971',
+      suitRim: '#74c0fc',
+      skin: '#e3f2fd',
+      eye: '#a5f3fc',
+      band: '#339af0',
+      bandLight: '#e7f5ff',
+      belt: '#a5f3fc',
+      steel: '#f0faff',
+      trim: '#74c0fc',
+      boots: '#d0ebff',
+      scarfA: '#1971c2',
+      scarfB: '#d0ebff',
+    },
+  },
+  {
+    id: 'phoenix_bara',
+    name: 'Phoenix Bara',
+    rarity: 'epic',
+    rarityLabel: 'Epic · Soul',
+    rarityColor: '#ffa94d',
+    currency: 'souls',
+    price: 130,
+    description: 'Sayap phoenix membara oranye-emas dengan aura api abadi.',
+    parts: { headgear: 'samurai_crest', face: 'glow_eyes', scarf: 'phoenix_wings', aura: 'fire' },
+    palette: {
+      suitDark: '#2b0d09',
+      suitMid: '#6e1f14',
+      suitRim: '#ff922b',
+      skin: '#f5cfa8',
+      eye: '#ffe066',
+      band: '#e8590c',
+      bandLight: '#ffd8a8',
+      belt: '#ffd43b',
+      steel: '#fff4e6',
+      trim: '#ffd43b',
+      boots: '#f76707',
+      scarfA: '#d9480f',
+      scarfB: '#ffd43b',
+    },
+  },
+  {
+    id: 'viper_racun',
+    name: 'Viper Racun',
+    rarity: 'epic',
+    rarityLabel: 'Epic · Soul',
+    rarityColor: '#69db7c',
+    currency: 'souls',
+    price: 120,
+    description: 'Pembunuh bayangan bertopeng viper hijau neon & kabut beracun.',
+    parts: { headgear: 'moon_crescent', face: 'viper_mask', scarf: 'soul_cloak', aura: 'venom_mist' },
+    palette: {
+      suitDark: '#0a140f',
+      suitMid: '#152e21',
+      suitRim: '#51cf66',
+      skin: '#d3f9d8',
+      eye: '#8ce99a',
+      band: '#2b8a3e',
+      bandLight: '#b2f2bb',
+      belt: '#69db7c',
+      steel: '#ebfbee',
+      trim: '#8ce99a',
+      boots: '#2b8a3e',
+      scarfA: '#18422b',
+      scarfB: '#69db7c',
+    },
+  },
+  // --- New Recommended Legend (Crystal & Soul) ---
+  {
+    id: 'kaisar_naga_emas',
+    name: 'Kaisar Naga Emas',
+    rarity: 'legend',
+    rarityLabel: 'Legend · Crystal',
+    rarityColor: '#ffd43b',
+    currency: 'crystals',
+    price: 170,
+    description: 'Putih giok & emas kekaisaran bertanduk naga emas bercahaya.',
+    parts: { headgear: 'dragon_horns_gold', face: 'gold_mask', scarf: 'silk_drape', aura: 'imperial_gold' },
+    palette: {
+      suitDark: '#16302b',
+      suitMid: '#f8f9fa',
+      suitRim: '#ffd43b',
+      skin: '#f5d2b0',
+      eye: '#ffd43b',
+      band: '#0ca678',
+      bandLight: '#ffd43b',
+      belt: '#ffd43b',
+      steel: '#fff9db',
+      trim: '#ffd43b',
+      boots: '#0ca678',
+      scarfA: '#099268',
+      scarfB: '#ffd43b',
+    },
+  },
+  {
+    id: 'samurai_bulan_darah',
+    name: 'Samurai Bulan Darah',
+    rarity: 'legend',
+    rarityLabel: 'Legend · Crystal',
+    rarityColor: '#ff6b6b',
+    currency: 'crystals',
+    price: 160,
+    description: 'Hitam pekat & merah karmesin bersabit bulan darah menyala.',
+    parts: { headgear: 'crimson_moon', face: 'glow_eyes', scarf: 'soul_cloak', aura: 'blood_moon' },
+    palette: {
+      suitDark: '#0c070a',
+      suitMid: '#240c14',
+      suitRim: '#e03131',
+      skin: '#ead0cb',
+      eye: '#ff4d4f',
+      band: '#c92a2a',
+      bandLight: '#ffa8a8',
+      belt: '#ff6b6b',
+      steel: '#ffe3e3',
+      trim: '#e03131',
+      boots: '#4a0d16',
+      scarfA: '#7a0a12',
+      scarfB: '#ff4d4f',
+    },
+  },
+  {
+    id: 'malaikat_jatuh',
+    name: 'Malaikat Jatuh',
+    rarity: 'legend',
+    rarityLabel: 'Legend · Soul',
+    rarityColor: '#e599f7',
+    currency: 'souls',
+    price: 240,
+    description: 'Pasangan kontras Malaikat Cahaya — sayap hitam-putih & aura kelam emas.',
+    parts: { headgear: 'angel_halo', face: 'glow_eyes', scarf: 'fallen_wings', aura: 'moon_purple' },
+    palette: {
+      suitDark: '#140c21',
+      suitMid: '#2b1942',
+      suitRim: '#d0bfff',
+      skin: '#e8d9f0',
+      eye: '#ffd43b',
+      band: '#7048e8',
+      bandLight: '#ffd43b',
+      belt: '#ffd43b',
+      steel: '#f8f9fa',
+      trim: '#ffd43b',
+      boots: '#1c112b',
+      scarfA: '#160d24',
+      scarfB: '#f8f9fa',
+    },
+  },
+  // --- Exclusive Account Level 50 Milestone Reward Skin ---
+  {
+    id: 'kaisar_emas_50',
+    name: 'Kaisar Emas',
+    rarity: 'legend',
+    rarityLabel: 'Hadiah Lv.50',
+    rarityColor: '#ffe066',
+    currency: 'free',
+    price: 0,
+    unlockLevel: 50,
+    yearBadge: 'LV.50',
+    description: 'Eksklusif terbuka otomatis bagi Shinobi yang mencapai Level 50!',
+    parts: { headgear: 'crown', face: 'gold_mask', scarf: 'phoenix_wings', aura: 'imperial_gold' },
+    palette: {
+      suitDark: '#1c1406',
+      suitMid: '#4a3109',
+      suitRim: '#ffd43b',
+      skin: '#f5d2b0',
+      eye: '#fff9db',
+      band: '#f59f00',
+      bandLight: '#fff9db',
+      belt: '#ffd43b',
+      steel: '#fff3bf',
+      trim: '#ffe066',
+      boots: '#ffd43b',
+      scarfA: '#d97706',
+      scarfB: '#fff9db',
     },
   },
   // --- GM-Exclusive Personal Avatar (Hidden from non-GM shops) ---
@@ -896,15 +1154,140 @@ export function getNinjaSkin(skinId?: string | null): NinjaSkinDef {
   return NINJA_SKINS[0];
 }
 
+export const DEFAULT_SHOP_BUNDLES: ShopBundleDef[] = [
+  {
+    id: 'bundle_iblis_merah_taunt',
+    name: 'Bundel Iblis Merah + Ngejek',
+    skinId: 'iblis_merah',
+    emoteId: 'taunt_laugh',
+    currency: 'idr',
+    originalPrice: 22000,
+    finalPrice: 10000,
+    badge: 'BEST DEAL',
+    description: 'Skin Iblis Merah + Emote Ketawa Ngejek (HAHA!) dalam 1 paket hemat.',
+    active: true,
+  },
+  {
+    id: 'bundle_iblis_hitam_joget',
+    name: 'Bundel Iblis Hitam + Joget',
+    skinId: 'iblis_hitam',
+    emoteId: 'joget',
+    currency: 'idr',
+    originalPrice: 20000,
+    finalPrice: 10000,
+    badge: 'HEMAT BESAR',
+    description: 'Skin Iblis Hitam + Emote Joget Bayangan (♪ ASYIK ♪) dalam 1 paket.',
+    active: true,
+  },
+];
+
+export function resolveSkinPricing(
+  skin: NinjaSkinDef,
+  overrides?: Record<string, SkinPriceOverride> | null
+): ResolvedSkinPricing {
+  const ov = overrides?.[skin.id];
+  const active = ov?.active !== undefined ? ov.active !== false : skin.active !== false;
+
+  // Level-gated milestone rewards stay free & unlocked by level
+  if (skin.unlockLevel && skin.unlockLevel > 0) {
+    return {
+      currency: 'free',
+      originalPrice: 0,
+      finalPrice: 0,
+      hasDiscount: false,
+      discountPercent: 0,
+      active,
+    };
+  }
+
+  const currency: SkinCurrency =
+    ov?.currency && ['free', 'coins', 'crystals', 'snowflakes', 'event_tokens', 'souls', 'idr'].includes(ov.currency)
+      ? ov.currency
+      : skin.currency;
+
+  const basePrice =
+    typeof ov?.price === 'number' && Number.isFinite(ov.price) && ov.price >= 0
+      ? Math.floor(ov.price)
+      : Math.max(0, Math.floor(skin.price));
+
+  let discountPrice: number | null = null;
+  let discountEnabled = false;
+
+  if (ov && (ov.discountEnabled !== undefined || ov.discountPrice !== undefined)) {
+    discountEnabled = Boolean(ov.discountEnabled);
+    discountPrice =
+      typeof ov.discountPrice === 'number' && Number.isFinite(ov.discountPrice) && ov.discountPrice > 0
+        ? Math.floor(ov.discountPrice)
+        : null;
+  } else if (typeof skin.defaultDiscountPrice === 'number' && skin.defaultDiscountPrice > 0) {
+    discountEnabled = true;
+    discountPrice = Math.floor(skin.defaultDiscountPrice);
+  }
+
+  const hasDiscount =
+    currency !== 'free' &&
+    discountEnabled &&
+    discountPrice !== null &&
+    discountPrice > 0 &&
+    discountPrice < basePrice;
+
+  const finalPrice = currency === 'free' ? 0 : hasDiscount && discountPrice !== null ? discountPrice : basePrice;
+  const discountPercent =
+    hasDiscount && basePrice > 0
+      ? Math.max(1, Math.min(99, Math.round(((basePrice - finalPrice) / basePrice) * 100)))
+      : 0;
+
+  return {
+    currency,
+    originalPrice: currency === 'free' ? 0 : basePrice,
+    finalPrice,
+    hasDiscount,
+    discountPercent,
+    active,
+  };
+}
+
+export function resolveBundlePricing(bundle: ShopBundleDef): ResolvedBundlePricing {
+  const originalPrice = Math.max(0, Math.floor(bundle.originalPrice || 0));
+  const finalPrice = Math.max(0, Math.floor(bundle.finalPrice || 0));
+  const hasDiscount = bundle.currency !== 'free' && finalPrice > 0 && originalPrice > finalPrice;
+  const discountPercent =
+    hasDiscount && originalPrice > 0
+      ? Math.max(1, Math.min(99, Math.round(((originalPrice - finalPrice) / originalPrice) * 100)))
+      : 0;
+  return {
+    currency: bundle.currency,
+    originalPrice,
+    finalPrice,
+    hasDiscount,
+    discountPercent,
+  };
+}
+
+export function getEffectiveBundles(
+  configured?: ReadonlyArray<ShopBundleDef> | null,
+  includeInactive = false
+): ShopBundleDef[] {
+  const source =
+    configured && Array.isArray(configured) && configured.length > 0
+      ? configured
+      : DEFAULT_SHOP_BUNDLES;
+  return includeInactive ? [...source] : source.filter((b) => b.active !== false);
+}
+
 export function isSkinUnlocked(
   skinId: NinjaSkinId,
   ownedSkins: ReadonlyArray<string>,
-  isGameMaster: boolean
+  isGameMaster: boolean,
+  accountLevel = 1
 ): boolean {
   const skinDef = getNinjaSkin(skinId);
   if (skinDef.gmOnly) return isGameMaster;
   if (skinId === 'default') return true;
   if (isGameMaster) return true;
+  if (skinDef.unlockLevel && skinDef.unlockLevel > 0 && accountLevel >= skinDef.unlockLevel) {
+    return true;
+  }
   return ownedSkins.includes(skinId);
 }
 
@@ -916,13 +1299,15 @@ export function canAffordSkin(
     snowflakes: number;
     eventTokens?: number;
     souls?: number;
-  }
+  },
+  overrides?: Record<string, SkinPriceOverride> | null
 ): boolean {
-  if (skin.currency === 'free') return true;
-  if (skin.currency === 'coins') return wallet.coins >= skin.price;
-  if (skin.currency === 'crystals') return wallet.crystals >= skin.price;
-  if (skin.currency === 'snowflakes') return wallet.snowflakes >= skin.price;
-  if (skin.currency === 'event_tokens') return (wallet.eventTokens ?? 0) >= skin.price;
-  if (skin.currency === 'souls') return (wallet.souls ?? 0) >= skin.price;
+  const resolved = resolveSkinPricing(skin, overrides);
+  if (resolved.currency === 'free') return true;
+  if (resolved.currency === 'coins') return wallet.coins >= resolved.finalPrice;
+  if (resolved.currency === 'crystals') return wallet.crystals >= resolved.finalPrice;
+  if (resolved.currency === 'snowflakes') return wallet.snowflakes >= resolved.finalPrice;
+  if (resolved.currency === 'event_tokens') return (wallet.eventTokens ?? 0) >= resolved.finalPrice;
+  if (resolved.currency === 'souls') return (wallet.souls ?? 0) >= resolved.finalPrice;
   return false;
 }

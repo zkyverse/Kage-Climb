@@ -9,6 +9,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -25,8 +26,9 @@ import {
   SeasonalEventConfig,
   SeasonalThemeId,
 } from '../game/events';
+import { getAccountLevelInfo } from '../game/levels';
 import { NickStyleDef, getNickStyleDef, isNickStyleUnlocked } from '../game/nickStyles';
-import { SpecialTitleId, isValidSpecialTitle } from '../game/ranks';
+import { CO_GM_MAX_BAN_MS, SpecialTitleId, getTitleRank, isValidSpecialTitle } from '../game/ranks';
 import {
   SeasonArchiveDoc,
   SeasonArchiveWinner,
@@ -39,13 +41,17 @@ import {
   NinjaSkinDef,
   NinjaSkinId,
   RARITY_META,
+  ShopBundleDef,
   SkinCurrency,
   SkinParts,
+  SkinPriceOverride,
   SkinRarity,
   getNinjaSkin,
   isSkinUnlocked,
+  resolveSkinPricing,
 } from '../game/skins';
 import { PlayerProfile } from './authService';
+import { syncCloudLevelEntry } from './gameCloudService';
 
 export interface NewsItem {
   id: string;
@@ -72,6 +78,14 @@ export interface BanRecord {
   createdAtMs: number;
 }
 
+export interface CoGmRecord {
+  uid: string;
+  username: string;
+  usernameLower: string;
+  appointedByUid: string;
+  appointedAtMs: number;
+}
+
 export interface RedeemCodeDoc {
   code: string;
   coins: number;
@@ -86,7 +100,7 @@ export interface RedeemCodeDoc {
   createdAtMs: number;
 }
 
-export type QrisItemType = 'emote' | 'skin' | 'nick_style';
+export type QrisItemType = 'emote' | 'skin' | 'nick_style' | 'bundle';
 
 export interface QrisOrderDoc {
   id: string;
@@ -97,10 +111,35 @@ export interface QrisOrderDoc {
   itemName: string;
   emoteId?: EmoteId;
   emoteName?: string;
+  bundleSkinId?: string;
+  bundleEmoteId?: string;
+  isGift?: boolean;
+  recipientUid?: string;
+  recipientUsername?: string;
   amountIdr: number;
   senderNote: string;
   status: 'pending' | 'approved' | 'rejected';
   createdAtMs: number;
+}
+
+export interface GiftDoc {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  recipientUid: string;
+  recipientName: string;
+  itemType: 'skin' | 'nick_style';
+  itemId: string;
+  itemName: string;
+  message: string;
+  claimed: boolean;
+  createdAtMs: number;
+}
+
+export interface PlayerLookupResult {
+  uid: string;
+  username: string;
+  usernameLower: string;
 }
 
 function toMillis(val: unknown): number {
@@ -169,6 +208,14 @@ export function subscribeGlobalEvents(cb: (config: GlobalEventsConfig) => void):
         };
       }
 
+      const rawSkinPricing = d.skinPricing as Record<string, SkinPriceOverride> | null | undefined;
+      const skinPricing =
+        rawSkinPricing && typeof rawSkinPricing === 'object' ? rawSkinPricing : null;
+      const rawShopBundles = d.shopBundles;
+      const shopBundles = Array.isArray(rawShopBundles)
+        ? (rawShopBundles as ShopBundleDef[])
+        : null;
+
       cb({
         coinRainEnabled: Boolean(d.coinRainEnabled),
         coinRainUntilMs: typeof d.coinRainUntilMs === 'number' ? d.coinRainUntilMs : null,
@@ -184,14 +231,23 @@ export function subscribeGlobalEvents(cb: (config: GlobalEventsConfig) => void):
         lastResetSeasonKey:
           typeof d.lastResetSeasonKey === 'string' ? d.lastResetSeasonKey : null,
         guildMission,
+        gmHideClassic: Boolean(d.gmHideClassic),
+        gmHideRush: Boolean(d.gmHideRush),
+        gmHideLevel: Boolean(d.gmHideLevel),
+        skinPricing,
+        shopBundles,
       });
     },
     () => cb(DEFAULT_GLOBAL_EVENTS)
   );
 }
 
-export async function updateGlobalEvents(next: GlobalEventsConfig): Promise<void> {
-  await setDoc(doc(db, 'global_config', 'events'), {
+export async function updateGlobalEvents(
+  next: GlobalEventsConfig,
+  options?: { asCoGm?: boolean }
+): Promise<void> {
+  const ref = doc(db, 'global_config', 'events');
+  const routinePayload = {
     coinRainEnabled: Boolean(next.coinRainEnabled),
     coinRainUntilMs: next.coinRainUntilMs ?? null,
     coinRaidMultiplier: next.coinRaidMultiplier ?? 4,
@@ -201,10 +257,23 @@ export async function updateGlobalEvents(next: GlobalEventsConfig): Promise<void
     soulUntilMs: next.soulUntilMs ?? null,
     seasonalEvent: next.seasonalEvent ?? null,
     broadcastBanner: next.broadcastBanner ?? null,
-    activeBgmId: next.activeBgmId ?? 'default',
-    lastResetSeasonKey: next.lastResetSeasonKey ?? null,
     guildMission: next.guildMission ?? null,
     updatedAt: serverTimestamp(),
+  };
+  if (options?.asCoGm) {
+    // Executive can only modify routine events & lobby broadcast banner (cannot touch activeBgmId, lastResetSeasonKey, GM leaderboard toggles, pricing, or bundles)
+    await updateDoc(ref, routinePayload);
+    return;
+  }
+  await setDoc(ref, {
+    ...routinePayload,
+    activeBgmId: next.activeBgmId ?? 'default',
+    lastResetSeasonKey: next.lastResetSeasonKey ?? null,
+    gmHideClassic: Boolean(next.gmHideClassic),
+    gmHideRush: Boolean(next.gmHideRush),
+    gmHideLevel: Boolean(next.gmHideLevel),
+    skinPricing: next.skinPricing ?? null,
+    shopBundles: next.shopBundles ?? null,
   });
 }
 
@@ -479,7 +548,8 @@ export function subscribeBans(cb: (bans: BanRecord[]) => void): () => void {
 export async function banPlayerByNinjaId(
   rawNinjaId: string,
   reason: string,
-  durationMs: number | null
+  durationMs: number | null,
+  options?: { asCoGm?: boolean; actorUid?: string }
 ): Promise<BanRecord> {
   const cleanLower = rawNinjaId.trim().replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
   if (cleanLower.length < 3) throw new Error('ID Ninja minimal 3 karakter.');
@@ -489,7 +559,29 @@ export async function banPlayerByNinjaId(
   const username = String(nameSnap.data().username || cleanLower);
   if (!uid) throw new Error('UID pemain tidak valid.');
 
-  const untilMs = durationMs && durationMs > 0 ? Date.now() + durationMs : null;
+  if (options?.actorUid && uid === options.actorUid) {
+    throw new Error('Tidak bisa memblokir akun sendiri.');
+  }
+
+  let effectiveDurationMs = durationMs;
+  if (options?.asCoGm) {
+    // Verify target is neither Game Master nor another Co-GM
+    const [targetProfileSnap, targetCoGmSnap] = await Promise.all([
+      getDoc(doc(db, 'users', uid, 'public', 'profile')).catch(() => null),
+      getDoc(doc(db, 'co_gms', uid)).catch(() => null),
+    ]);
+    if (targetProfileSnap?.exists() && targetProfileSnap.data()?.isGameMaster === true) {
+      throw new Error('Executive tidak dapat memblokir Game Master.');
+    }
+    if (targetCoGmSnap?.exists()) {
+      throw new Error('Executive tidak dapat memblokir sesama Executive.');
+    }
+    if (!effectiveDurationMs || effectiveDurationMs <= 0 || effectiveDurationMs > CO_GM_MAX_BAN_MS) {
+      throw new Error('Executive hanya dapat memberikan ban sementara maksimal 24 jam.');
+    }
+  }
+
+  const untilMs = effectiveDurationMs && effectiveDurationMs > 0 ? Date.now() + effectiveDurationMs : null;
   const safeReason = reason.trim().slice(0, 140) || 'Melanggar aturan Kage Climb.';
 
   await setDoc(doc(db, 'bans', uid), {
@@ -505,6 +597,85 @@ export async function banPlayerByNinjaId(
 
 export async function unbanPlayer(uid: string): Promise<void> {
   await deleteDoc(doc(db, 'bans', uid));
+}
+
+// ============================================================
+// CO-GM STAFF MANAGEMENT (Owner GM Utama Only)
+// ============================================================
+
+export function subscribeMyCoGmStatus(
+  uid: string,
+  cb: (isCoGm: boolean) => void
+): () => void {
+  if (!uid) {
+    cb(false);
+    return () => undefined;
+  }
+  return onSnapshot(
+    doc(db, 'co_gms', uid),
+    (snap) => cb(snap.exists()),
+    () => cb(false)
+  );
+}
+
+export function subscribeCoGms(cb: (list: CoGmRecord[]) => void): () => void {
+  const q = query(collection(db, 'co_gms'), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: CoGmRecord[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          uid: d.id,
+          username: String(data.username || 'Ninja'),
+          usernameLower: String(data.usernameLower || ''),
+          appointedByUid: String(data.appointedByUid || ''),
+          appointedAtMs: toMillis(data.appointedAt),
+        };
+      });
+      list.sort((a, b) => b.appointedAtMs - a.appointedAtMs);
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function appointCoGmByNinjaId(
+  rawNinjaId: string,
+  actorUid: string
+): Promise<CoGmRecord> {
+  const cleanLower = rawNinjaId.trim().replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
+  if (cleanLower.length < 3) {
+    throw new Error('Masukkan ID Ninja tujuan (minimal 3 karakter).');
+  }
+  const nameSnap = await getDoc(doc(db, 'usernames', cleanLower));
+  if (!nameSnap.exists()) {
+    throw new Error('ID Ninja tidak ditemukan.');
+  }
+  const targetUid = String(nameSnap.data().uid || '');
+  const username = String(nameSnap.data().username || cleanLower).slice(0, 20);
+  if (!targetUid) throw new Error('Akun tujuan tidak valid.');
+  if (targetUid === actorUid) throw new Error('Kamu sudah menjadi Game Master Utama.');
+
+  await setDoc(doc(db, 'co_gms', targetUid), {
+    uid: targetUid,
+    username,
+    usernameLower: cleanLower,
+    appointedByUid: actorUid,
+    appointedAt: serverTimestamp(),
+  });
+
+  return {
+    uid: targetUid,
+    username,
+    usernameLower: cleanLower,
+    appointedByUid: actorUid,
+    appointedAtMs: Date.now(),
+  };
+}
+
+export async function revokeCoGm(targetUid: string): Promise<void> {
+  await deleteDoc(doc(db, 'co_gms', targetUid));
 }
 
 export async function gmResetPlayerScoresByNinjaId(rawNinjaId: string): Promise<string> {
@@ -664,7 +835,7 @@ export async function redeemCodeForPlayer(
 function mapQrisOrderDoc(id: string, data: Record<string, unknown>): QrisOrderDoc {
   const rawType = String(data.itemType || 'emote');
   const itemType: QrisItemType =
-    rawType === 'skin' || rawType === 'nick_style' ? rawType : 'emote';
+    rawType === 'skin' || rawType === 'nick_style' || rawType === 'bundle' ? rawType : 'emote';
   const itemId = String(data.itemId || data.emoteId || 'wave');
   const itemName = String(data.itemName || data.emoteName || 'Item QRIS');
   return {
@@ -676,6 +847,14 @@ function mapQrisOrderDoc(id: string, data: Record<string, unknown>): QrisOrderDo
     itemName,
     emoteId: itemType === 'emote' ? (itemId as EmoteId) : undefined,
     emoteName: itemName,
+    bundleSkinId: typeof data.bundleSkinId === 'string' ? data.bundleSkinId : undefined,
+    bundleEmoteId: typeof data.bundleEmoteId === 'string' ? data.bundleEmoteId : undefined,
+    isGift: Boolean(data.isGift),
+    recipientUid: typeof data.recipientUid === 'string' && data.recipientUid ? data.recipientUid : undefined,
+    recipientUsername:
+      typeof data.recipientUsername === 'string' && data.recipientUsername
+        ? data.recipientUsername
+        : undefined,
     amountIdr: Number(data.amountIdr || 0),
     senderNote: String(data.senderNote || ''),
     status: (['pending', 'approved', 'rejected'].includes(String(data.status))
@@ -692,6 +871,11 @@ export async function submitQrisItemOrder(
     itemId: string;
     itemName: string;
     amountIdr: number;
+    bundleSkinId?: string;
+    bundleEmoteId?: string;
+    isGift?: boolean;
+    recipientUid?: string;
+    recipientUsername?: string;
   },
   senderNote: string
 ): Promise<void> {
@@ -700,10 +884,20 @@ export async function submitQrisItemOrder(
     uid: profile.uid,
     username: profile.username,
     itemType: item.itemType,
-    itemId: item.itemId.slice(0, 48),
-    itemName: item.itemName.slice(0, 48),
+    itemId: item.itemId.slice(0, 64),
+    itemName: item.itemName.slice(0, 64),
     ...(item.itemType === 'emote'
       ? { emoteId: item.itemId, emoteName: item.itemName }
+      : {}),
+    ...(item.itemType === 'bundle' && item.bundleSkinId && item.bundleEmoteId
+      ? { bundleSkinId: item.bundleSkinId, bundleEmoteId: item.bundleEmoteId }
+      : {}),
+    ...(item.isGift && item.recipientUid
+      ? {
+          isGift: true,
+          recipientUid: item.recipientUid,
+          recipientUsername: (item.recipientUsername || 'Ninja').slice(0, 24),
+        }
       : {}),
     amountIdr: Math.floor(item.amountIdr),
     senderNote: senderNote.trim().slice(0, 80) || 'Transfer QRIS',
@@ -769,7 +963,8 @@ export function subscribeAllQrisOrders(cb: (orders: QrisOrderDoc[]) => void): ()
 }
 
 export async function approveQrisOrder(order: QrisOrderDoc): Promise<void> {
-  const userRef = doc(db, 'users', order.uid, 'public', 'profile');
+  const targetUid = order.isGift && order.recipientUid ? order.recipientUid : order.uid;
+  const userRef = doc(db, 'users', targetUid, 'public', 'profile');
   const snap = await getDoc(userRef);
   const data = snap.exists() ? snap.data() : {};
 
@@ -777,7 +972,20 @@ export async function approveQrisOrder(order: QrisOrderDoc): Promise<void> {
     updatedAt: serverTimestamp(),
   };
 
-  if (order.itemType === 'skin') {
+  if (order.itemType === 'bundle') {
+    const curSkins = Array.isArray(data.ownedSkins)
+      ? (data.ownedSkins as string[]).filter((e) => typeof e === 'string')
+      : ['default'];
+    const curEmotes = Array.isArray(data.ownedEmotes)
+      ? (data.ownedEmotes as string[]).filter((e) => typeof e === 'string')
+      : ['wave'];
+    if (order.bundleSkinId) {
+      updatePayload.ownedSkins = Array.from(new Set([...curSkins, 'default', order.bundleSkinId]));
+    }
+    if (order.bundleEmoteId) {
+      updatePayload.ownedEmotes = Array.from(new Set([...curEmotes, 'wave', order.bundleEmoteId]));
+    }
+  } else if (order.itemType === 'skin') {
     const cur = Array.isArray(data.ownedSkins)
       ? (data.ownedSkins as string[]).filter((e) => typeof e === 'string')
       : ['default'];
@@ -838,6 +1046,7 @@ export function subscribeMySeasonClaims(
           trophies: Number(data.trophies || 0),
           coins: Number(data.coins || 0),
           crystals: Number(data.crystals || 0),
+          exp: Math.max(0, Math.floor(Number(data.exp || 0))),
           claimed: false,
           createdAtMs: Number(data.createdAtMs || Date.now()),
         });
@@ -852,34 +1061,81 @@ export async function claimSeasonReward(
   profile: PlayerProfile,
   claim: SeasonClaimDoc
 ): Promise<Partial<PlayerProfile>> {
-  const nextTrophies = Math.min(1000000, profile.trophies + Math.max(0, claim.trophies));
-  const nextCoins = Math.min(10000000, profile.coins + Math.max(0, claim.coins));
-  const nextCrystals = Math.min(10000000, profile.crystals + Math.max(0, claim.crystals));
+  const claimExp = Math.max(0, Math.min(2000, Math.floor(claim.exp || 0)));
+  const claimRef = doc(db, 'season_claims', claim.id);
+  const profileRef = doc(db, 'users', profile.uid, 'public', 'profile');
   const prevBest = profile.topBestRank ?? null;
   const topBestRank = prevBest === null ? claim.rank : Math.min(prevBest, claim.rank);
   const top10Count = (profile.top10Count ?? 0) + 1;
 
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'season_claims', claim.id), { claimed: true });
-  batch.update(doc(db, 'users', profile.uid, 'public', 'profile'), {
-    trophies: nextTrophies,
-    coins: nextCoins,
-    crystals: nextCrystals,
-    topBestRank,
-    top10Count,
-    lastSeasonLabel: claim.seasonLabel.slice(0, 40),
-    updatedAt: serverTimestamp(),
-  });
-  await batch.commit();
+  const result = await runTransaction(db, async (tx) => {
+    const [claimSnap, profileSnap] = await Promise.all([
+      tx.get(claimRef),
+      tx.get(profileRef),
+    ]);
+    if (!claimSnap.exists() || claimSnap.data().claimed === true) {
+      throw new Error('Hadiah musim ini sudah diklaim.');
+    }
+    const existing = profileSnap.exists() ? profileSnap.data() : {};
+    const curTrophies = Number.isFinite(Number(existing.trophies))
+      ? Math.max(0, Math.floor(Number(existing.trophies)))
+      : profile.trophies;
+    const curCoins = Number.isFinite(Number(existing.coins))
+      ? Math.max(0, Math.floor(Number(existing.coins)))
+      : profile.coins;
+    const curCrystals = Number.isFinite(Number(existing.crystals))
+      ? Math.max(0, Math.floor(Number(existing.crystals)))
+      : profile.crystals;
+    const curExp = Number.isFinite(Number(existing.accountExp))
+      ? Math.max(0, Math.floor(Number(existing.accountExp)))
+      : Math.max(0, Math.floor(profile.accountExp || 0));
 
-  return {
-    trophies: nextTrophies,
-    coins: nextCoins,
-    crystals: nextCrystals,
-    topBestRank,
-    top10Count,
-    lastSeasonLabel: claim.seasonLabel,
-  };
+    const nextTrophies = Math.min(1000000, curTrophies + Math.max(0, claim.trophies));
+    const nextCoins = Math.min(10000000, curCoins + Math.max(0, claim.coins));
+    const nextCrystals = Math.min(10000000, curCrystals + Math.max(0, claim.crystals));
+    const nextExp = Math.min(1_000_000_000, curExp + claimExp);
+    const nextLevel = getAccountLevelInfo(nextExp).level;
+
+    tx.update(claimRef, { claimed: true });
+    tx.update(profileRef, {
+      trophies: nextTrophies,
+      coins: nextCoins,
+      crystals: nextCrystals,
+      ...(claimExp > 0 ? { accountExp: nextExp, accountLevel: nextLevel } : {}),
+      topBestRank,
+      top10Count,
+      lastSeasonLabel: claim.seasonLabel.slice(0, 40),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      trophies: nextTrophies,
+      coins: nextCoins,
+      crystals: nextCrystals,
+      accountExp: nextExp,
+      accountLevel: nextLevel,
+      topBestRank,
+      top10Count,
+      lastSeasonLabel: claim.seasonLabel,
+    };
+  });
+
+  if (claimExp > 0) {
+    const rankLabel = getTitleRank(
+      result.trophies,
+      profile.isGameMaster,
+      profile.specialTitle
+    ).label;
+    void syncCloudLevelEntry({
+      uid: profile.uid,
+      playerName: profile.username,
+      accountExp: result.accountExp,
+      title: rankLabel,
+      isGameMaster: profile.isGameMaster,
+    });
+  }
+
+  return result;
 }
 
 export async function executeWeeklySeasonReset(
@@ -919,6 +1175,7 @@ export async function executeWeeklySeasonReset(
       trophiesAwarded: reward.trophies,
       coinsAwarded: reward.coins,
       crystalsAwarded: reward.crystals,
+      expAwarded: reward.exp,
     });
     const claimId = `${seasonKey}_classic_${uid}`;
     batch.set(doc(db, 'season_claims', claimId), {
@@ -930,6 +1187,7 @@ export async function executeWeeklySeasonReset(
       trophies: reward.trophies,
       coins: reward.coins,
       crystals: reward.crystals,
+      exp: reward.exp,
       claimed: false,
       createdAtMs: now,
     });
@@ -949,6 +1207,7 @@ export async function executeWeeklySeasonReset(
       trophiesAwarded: reward.trophies,
       coinsAwarded: reward.coins,
       crystalsAwarded: reward.crystals,
+      expAwarded: reward.exp,
     });
     const claimId = `${seasonKey}_rush_${uid}`;
     batch.set(doc(db, 'season_claims', claimId), {
@@ -960,6 +1219,7 @@ export async function executeWeeklySeasonReset(
       trophies: reward.trophies,
       coins: reward.coins,
       crystals: reward.crystals,
+      exp: reward.exp,
       claimed: false,
       createdAtMs: now,
     });
@@ -995,7 +1255,7 @@ export async function executeWeeklySeasonReset(
   const topRush = rushWinners.slice(0, 3).map((w) => `#${w.rank} ${w.name}`).join(', ') || '-';
   await publishNews({
     title: `Juara ${seasonLabel}!`,
-    body: `Papan skor mingguan telah direset!\n\nKlasik Top 3: ${topClassic}\nKilat Puncak Top 3: ${topRush}\n\nPara Top 10 silakan klaim hadiah Trofi, Koin & Crystal di layar lobi!`,
+    body: `Papan skor mingguan telah direset!\n\nKlasik Top 3: ${topClassic}\nKilat Puncak Top 3: ${topRush}\n\nPara Top 10 silakan klaim hadiah Trofi, Koin, Crystal & EXP di layar lobi!`,
     imageDataUrl: null,
     durationMs: 3 * 24 * 60 * 60 * 1000,
   });
@@ -1083,13 +1343,23 @@ export async function addWalletCurrency(
 
 export async function buyNinjaSkin(
   profile: PlayerProfile,
-  skin: NinjaSkinDef
+  skin: NinjaSkinDef,
+  pricingOverrides?: Record<string, SkinPriceOverride> | null
 ): Promise<Partial<PlayerProfile>> {
+  const accountLevel = profile.accountLevel ?? getAccountLevelInfo(profile.accountExp || 0).level;
   if (skin.gmOnly && !profile.isGameMaster) {
     throw new Error('Skin ini eksklusif hanya untuk Game Master.');
   }
-  if (isSkinUnlocked(skin.id, profile.ownedSkins, profile.isGameMaster)) {
+  if (isSkinUnlocked(skin.id, profile.ownedSkins, profile.isGameMaster, accountLevel)) {
     return equipNinjaSkin(profile, skin.id);
+  }
+  if (skin.unlockLevel && skin.unlockLevel > 0) {
+    throw new Error(`Skin ini terbuka otomatis saat mencapai Level ${skin.unlockLevel}.`);
+  }
+
+  const resolved = resolveSkinPricing(skin, pricingOverrides);
+  if (resolved.currency === 'idr') {
+    throw new Error('Skin eksklusif ini dibeli melalui QRIS.');
   }
 
   let coins = profile.coins;
@@ -1098,21 +1368,21 @@ export async function buyNinjaSkin(
   let eventTokens = profile.eventTokens || 0;
   let souls = profile.souls || 0;
 
-  if (skin.currency === 'coins') {
-    if (coins < skin.price) throw new Error(`Koin kurang! Butuh ${skin.price} Koin.`);
-    coins -= skin.price;
-  } else if (skin.currency === 'crystals') {
-    if (crystals < skin.price) throw new Error(`Crystal kurang! Butuh ${skin.price} Crystal.`);
-    crystals -= skin.price;
-  } else if (skin.currency === 'snowflakes') {
-    if (snowflakes < skin.price) throw new Error(`Keping Salju kurang! Butuh ${skin.price} ❄.`);
-    snowflakes -= skin.price;
-  } else if (skin.currency === 'event_tokens') {
-    if (eventTokens < skin.price) throw new Error(`Token Event kurang! Butuh ${skin.price} Token.`);
-    eventTokens -= skin.price;
-  } else if (skin.currency === 'souls') {
-    if (souls < skin.price) throw new Error(`Soul kurang! Butuh ${skin.price} Soul.`);
-    souls -= skin.price;
+  if (resolved.currency === 'coins') {
+    if (coins < resolved.finalPrice) throw new Error(`Koin kurang! Butuh ${resolved.finalPrice} Koin.`);
+    coins -= resolved.finalPrice;
+  } else if (resolved.currency === 'crystals') {
+    if (crystals < resolved.finalPrice) throw new Error(`Crystal kurang! Butuh ${resolved.finalPrice} Crystal.`);
+    crystals -= resolved.finalPrice;
+  } else if (resolved.currency === 'snowflakes') {
+    if (snowflakes < resolved.finalPrice) throw new Error(`Keping Salju kurang! Butuh ${resolved.finalPrice} ❄.`);
+    snowflakes -= resolved.finalPrice;
+  } else if (resolved.currency === 'event_tokens') {
+    if (eventTokens < resolved.finalPrice) throw new Error(`Token Event kurang! Butuh ${resolved.finalPrice} Token.`);
+    eventTokens -= resolved.finalPrice;
+  } else if (resolved.currency === 'souls') {
+    if (souls < resolved.finalPrice) throw new Error(`Soul kurang! Butuh ${resolved.finalPrice} Soul.`);
+    souls -= resolved.finalPrice;
   }
 
   const ownedSkins = Array.from(new Set([...profile.ownedSkins, 'default', skin.id]));
@@ -1143,7 +1413,8 @@ export async function equipNinjaSkin(
   skinId: NinjaSkinId
 ): Promise<Partial<PlayerProfile>> {
   const skin = getNinjaSkin(skinId);
-  if (!isSkinUnlocked(skin.id, profile.ownedSkins, profile.isGameMaster)) {
+  const accountLevel = profile.accountLevel ?? getAccountLevelInfo(profile.accountExp || 0).level;
+  if (!isSkinUnlocked(skin.id, profile.ownedSkins, profile.isGameMaster, accountLevel)) {
     throw new Error('Skin belum dimiliki.');
   }
   await updateDoc(doc(db, 'users', profile.uid, 'public', 'profile'), {
@@ -1151,6 +1422,270 @@ export async function equipNinjaSkin(
     updatedAt: serverTimestamp(),
   });
   return { equippedSkin: skin.id };
+}
+
+// ============================================================
+// GIFTING SYSTEM (Lookup, Currency Gift Claim Flow, GM Free Gift)
+// ============================================================
+
+export async function lookupPlayerByNinjaId(rawNinjaId: string): Promise<PlayerLookupResult> {
+  const cleanLower = rawNinjaId.trim().replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
+  if (cleanLower.length < 3) {
+    throw new Error('Masukkan ID Ninja tujuan minimal 3 karakter.');
+  }
+  const snap = await getDoc(doc(db, 'usernames', cleanLower));
+  if (!snap.exists()) {
+    throw new Error(`ID Ninja "${rawNinjaId.trim()}" tidak ditemukan.`);
+  }
+  const data = snap.data();
+  const uid = String(data.uid || '');
+  const username = String(data.username || cleanLower).slice(0, 20);
+  if (!uid) {
+    throw new Error('Data akun tujuan tidak valid.');
+  }
+  return { uid, username, usernameLower: cleanLower };
+}
+
+export async function sendCurrencySkinGift(
+  profile: PlayerProfile,
+  skin: NinjaSkinDef,
+  recipient: PlayerLookupResult,
+  message: string,
+  pricingOverrides?: Record<string, SkinPriceOverride> | null
+): Promise<Partial<PlayerProfile>> {
+  if (recipient.uid === profile.uid) {
+    throw new Error('Tidak bisa mengirim gift ke akun sendiri.');
+  }
+  if (skin.gmOnly || (skin.unlockLevel && skin.unlockLevel > 0)) {
+    throw new Error('Skin eksklusif ini tidak dapat di-gift.');
+  }
+  const resolved = resolveSkinPricing(skin, pricingOverrides);
+  if (resolved.currency === 'idr' || resolved.currency === 'free') {
+    throw new Error('Skin ini menggunakan jalur gift QRIS.');
+  }
+
+  const profileRef = doc(db, 'users', profile.uid, 'public', 'profile');
+  const giftRef = doc(collection(db, 'gifts'));
+  const cleanMsg = message.trim().slice(0, 120);
+
+  const nextWallet = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(profileRef);
+    const data = snap.exists() ? snap.data() : {};
+    let coins = Math.max(0, Math.floor(Number(data.coins ?? profile.coins)));
+    let crystals = Math.max(0, Math.floor(Number(data.crystals ?? profile.crystals)));
+    let snowflakes = Math.max(0, Math.floor(Number(data.snowflakes ?? profile.snowflakes)));
+    let eventTokens = Math.max(0, Math.floor(Number(data.eventTokens ?? profile.eventTokens ?? 0)));
+    let souls = Math.max(0, Math.floor(Number(data.souls ?? profile.souls ?? 0)));
+
+    if (resolved.currency === 'coins') {
+      if (coins < resolved.finalPrice) throw new Error(`Koin kurang! Butuh ${resolved.finalPrice} Koin.`);
+      coins -= resolved.finalPrice;
+    } else if (resolved.currency === 'crystals') {
+      if (crystals < resolved.finalPrice) throw new Error(`Crystal kurang! Butuh ${resolved.finalPrice} Crystal.`);
+      crystals -= resolved.finalPrice;
+    } else if (resolved.currency === 'snowflakes') {
+      if (snowflakes < resolved.finalPrice) throw new Error(`Keping Salju kurang! Butuh ${resolved.finalPrice} ❄.`);
+      snowflakes -= resolved.finalPrice;
+    } else if (resolved.currency === 'event_tokens') {
+      if (eventTokens < resolved.finalPrice) throw new Error(`Token Event kurang! Butuh ${resolved.finalPrice} Token.`);
+      eventTokens -= resolved.finalPrice;
+    } else if (resolved.currency === 'souls') {
+      if (souls < resolved.finalPrice) throw new Error(`Soul kurang! Butuh ${resolved.finalPrice} Soul.`);
+      souls -= resolved.finalPrice;
+    }
+
+    tx.update(profileRef, {
+      coins,
+      crystals,
+      snowflakes,
+      eventTokens,
+      souls,
+      updatedAt: serverTimestamp(),
+    });
+    tx.set(giftRef, {
+      senderUid: profile.uid,
+      senderName: profile.username.slice(0, 20),
+      recipientUid: recipient.uid,
+      recipientName: recipient.username.slice(0, 20),
+      itemType: 'skin',
+      itemId: skin.id.slice(0, 64),
+      itemName: skin.name.slice(0, 64),
+      message: cleanMsg,
+      claimed: false,
+      createdAt: serverTimestamp(),
+    });
+
+    return { coins, crystals, snowflakes, eventTokens, souls };
+  });
+
+  return nextWallet;
+}
+
+export async function sendCurrencyNickStyleGift(
+  profile: PlayerProfile,
+  style: NickStyleDef,
+  recipient: PlayerLookupResult,
+  message: string
+): Promise<Partial<PlayerProfile>> {
+  if (recipient.uid === profile.uid) {
+    throw new Error('Tidak bisa mengirim gift ke akun sendiri.');
+  }
+  if (style.currency !== 'coins' || style.price <= 0) {
+    throw new Error('Gaya nama ini tidak dapat di-gift dengan Koin.');
+  }
+  const profileRef = doc(db, 'users', profile.uid, 'public', 'profile');
+  const giftRef = doc(collection(db, 'gifts'));
+  const cleanMsg = message.trim().slice(0, 120);
+
+  const coins = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(profileRef);
+    const data = snap.exists() ? snap.data() : {};
+    let curCoins = Math.max(0, Math.floor(Number(data.coins ?? profile.coins)));
+    if (curCoins < style.price) {
+      throw new Error(`Koin kurang! Butuh ${style.price} Koin.`);
+    }
+    curCoins -= style.price;
+    tx.update(profileRef, {
+      coins: curCoins,
+      updatedAt: serverTimestamp(),
+    });
+    tx.set(giftRef, {
+      senderUid: profile.uid,
+      senderName: profile.username.slice(0, 20),
+      recipientUid: recipient.uid,
+      recipientName: recipient.username.slice(0, 20),
+      itemType: 'nick_style',
+      itemId: style.id.slice(0, 64),
+      itemName: style.name.slice(0, 64),
+      message: cleanMsg,
+      claimed: false,
+      createdAt: serverTimestamp(),
+    });
+    return curCoins;
+  });
+
+  return { coins };
+}
+
+export async function gmDirectGiftItem(
+  recipient: PlayerLookupResult,
+  item: {
+    itemType: QrisItemType;
+    itemId: string;
+    bundleSkinId?: string;
+    bundleEmoteId?: string;
+  }
+): Promise<void> {
+  const userRef = doc(db, 'users', recipient.uid, 'public', 'profile');
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) {
+    throw new Error('Profil pemain tujuan belum dibuat.');
+  }
+  const data = snap.data();
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+
+  if (item.itemType === 'bundle') {
+    const curSkins = Array.isArray(data.ownedSkins)
+      ? (data.ownedSkins as string[]).filter((e) => typeof e === 'string')
+      : ['default'];
+    const curEmotes = Array.isArray(data.ownedEmotes)
+      ? (data.ownedEmotes as string[]).filter((e) => typeof e === 'string')
+      : ['wave'];
+    if (item.bundleSkinId) {
+      payload.ownedSkins = Array.from(new Set([...curSkins, 'default', item.bundleSkinId]));
+    }
+    if (item.bundleEmoteId) {
+      payload.ownedEmotes = Array.from(new Set([...curEmotes, 'wave', item.bundleEmoteId]));
+    }
+  } else if (item.itemType === 'skin') {
+    const cur = Array.isArray(data.ownedSkins)
+      ? (data.ownedSkins as string[]).filter((e) => typeof e === 'string')
+      : ['default'];
+    payload.ownedSkins = Array.from(new Set([...cur, 'default', item.itemId]));
+  } else if (item.itemType === 'nick_style') {
+    const cur = Array.isArray(data.ownedNickStyles)
+      ? (data.ownedNickStyles as string[]).filter((e) => typeof e === 'string')
+      : ['default'];
+    payload.ownedNickStyles = Array.from(new Set([...cur, 'default', item.itemId]));
+  } else {
+    const cur = Array.isArray(data.ownedEmotes)
+      ? (data.ownedEmotes as string[]).filter((e) => typeof e === 'string')
+      : ['wave'];
+    payload.ownedEmotes = Array.from(new Set([...cur, 'wave', item.itemId]));
+  }
+
+  await updateDoc(userRef, payload);
+}
+
+export function subscribeMyIncomingGifts(
+  uid: string,
+  cb: (gifts: GiftDoc[]) => void
+): () => void {
+  const q = query(collection(db, 'gifts'), where('recipientUid', '==', uid), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: GiftDoc[] = [];
+      for (const d of snap.docs) {
+        const data = d.data();
+        if (data.claimed === true) continue;
+        list.push({
+          id: d.id,
+          senderUid: String(data.senderUid || ''),
+          senderName: String(data.senderName || 'Ninja'),
+          recipientUid: String(data.recipientUid || uid),
+          recipientName: String(data.recipientName || 'Ninja'),
+          itemType: data.itemType === 'nick_style' ? 'nick_style' : 'skin',
+          itemId: String(data.itemId || ''),
+          itemName: String(data.itemName || 'Hadiah'),
+          message: String(data.message || ''),
+          claimed: false,
+          createdAtMs: toMillis(data.createdAt),
+        });
+      }
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function claimIncomingGift(
+  profile: PlayerProfile,
+  gift: GiftDoc
+): Promise<Partial<PlayerProfile>> {
+  const giftRef = doc(db, 'gifts', gift.id);
+  const profileRef = doc(db, 'users', profile.uid, 'public', 'profile');
+
+  return runTransaction(db, async (tx) => {
+    const [gSnap, pSnap] = await Promise.all([tx.get(giftRef), tx.get(profileRef)]);
+    if (!gSnap.exists() || gSnap.data().claimed === true) {
+      throw new Error('Hadiah ini sudah pernah diklaim.');
+    }
+    const existing = pSnap.exists() ? pSnap.data() : {};
+    const patch: Partial<PlayerProfile> = {};
+    const updateData: Record<string, unknown> = { updatedAt: serverTimestamp() };
+
+    if (gift.itemType === 'nick_style') {
+      const cur = Array.isArray(existing.ownedNickStyles)
+        ? (existing.ownedNickStyles as string[]).filter((s) => typeof s === 'string')
+        : profile.ownedNickStyles ?? ['default'];
+      const next = Array.from(new Set([...cur, 'default', gift.itemId]));
+      updateData.ownedNickStyles = next;
+      patch.ownedNickStyles = next;
+    } else {
+      const cur = Array.isArray(existing.ownedSkins)
+        ? (existing.ownedSkins as string[]).filter((s) => typeof s === 'string')
+        : profile.ownedSkins;
+      const next = Array.from(new Set([...cur, 'default', gift.itemId]));
+      updateData.ownedSkins = next;
+      patch.ownedSkins = next;
+    }
+
+    tx.update(giftRef, { claimed: true, claimedAt: serverTimestamp() });
+    tx.update(profileRef, updateData);
+    return patch;
+  });
 }
 
 // ============================================================

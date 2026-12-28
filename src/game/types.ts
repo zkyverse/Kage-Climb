@@ -99,6 +99,20 @@ export interface RushLeaderboardEntry {
   createdAt: number;
 }
 
+export interface LevelLeaderboardEntry {
+  id: string;
+  uid: string;
+  name: string;
+  accountExp: number;
+  level: number;
+  title?: string;
+  trophies?: number;
+  specialTitle?: SpecialTitleId | null;
+  isGameMaster?: boolean;
+  nickStyle?: string | null;
+  updatedAt: number;
+}
+
 export interface RunSummary {
   mode: GameMode;
   outcome: 'gameover' | 'victory';

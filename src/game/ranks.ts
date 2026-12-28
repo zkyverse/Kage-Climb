@@ -221,3 +221,54 @@ export function applyDuelTrophyDelta(currentTrophies: number, won: boolean): num
   if (won) return Math.min(1000000, safe + DUEL_WIN_TROPHIES);
   return Math.max(0, safe - DUEL_LOSS_TROPHIES);
 }
+
+export const CO_GM_MAX_BAN_HOURS = 24;
+export const CO_GM_MAX_BAN_MS = CO_GM_MAX_BAN_HOURS * 60 * 60 * 1000;
+
+/**
+ * Allowed characters for GM Utama decorative nicknames:
+ * Letters, numbers, spaces, and tasteful brackets/symbols like [ ] ( ) { } | - _ . * ! ? ~ +
+ */
+const GM_NICK_ALLOWED_REGEX = /^[a-zA-Z0-9_\[\]\(\)\{\}\|\-\.\*\!\?~\+ ]{3,20}$/;
+const GM_NICK_STRIP_REGEX = /[^a-zA-Z0-9_\[\]\(\)\{\}\|\-\.\*\!\?~\+ ]/g;
+const STANDARD_NICK_REGEX = /^[a-zA-Z0-9_]{3,16}$/;
+
+export function sanitizeGmNickname(raw: string): string {
+  return raw
+    .replace(GM_NICK_STRIP_REGEX, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 20);
+}
+
+export function isValidGmNickname(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!GM_NICK_ALLOWED_REGEX.test(trimmed)) return false;
+  // Require at least 2 alphanumeric chars so the nickname stays readable
+  const alnum = trimmed.replace(/[^a-zA-Z0-9]/g, '');
+  return alnum.length >= 2;
+}
+
+export function normalizeNicknameForRole(raw: string, isGM: boolean): string {
+  if (isGM) return sanitizeGmNickname(raw);
+  return raw.trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16);
+}
+
+export function isValidNicknameForRole(raw: string, isGM: boolean): boolean {
+  if (isGM) return isValidGmNickname(raw);
+  return STANDARD_NICK_REGEX.test(raw.trim());
+}
+
+/**
+ * Derives a safe lowercase Firestore lookup key (^[a-z0-9_]{3,16}$) from any nickname,
+ * including GM nicknames decorated with brackets/symbols like "[GM] Pandu" -> "gmpandu".
+ */
+export function deriveUsernameSlug(raw: string, fallback = 'ninja'): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 16);
+  if (cleaned.length >= 3) return cleaned;
+  const padded = `${cleaned}${fallback.toLowerCase().replace(/[^a-z0-9_]/g, '')}`.slice(0, 16);
+  return padded.length >= 3 ? padded : 'ninja';
+}

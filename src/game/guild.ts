@@ -1,4 +1,111 @@
 export type GuildRole = 'leader' | 'co_leader' | 'member';
+export type GuildJoinMode = 'open' | 'invite_only' | 'closed';
+
+export const GUILD_JOIN_MODE_META: Record<
+  GuildJoinMode,
+  { label: string; shortLabel: string; color: string; bg: string; border: string }
+> = {
+  open: {
+    label: 'Terbuka',
+    shortLabel: 'Terbuka',
+    color: '#63e6be',
+    bg: 'rgba(12, 54, 34, 0.72)',
+    border: '#40c057',
+  },
+  invite_only: {
+    label: 'Khusus Undangan',
+    shortLabel: 'Undangan',
+    color: '#ffd43b',
+    bg: 'rgba(72, 50, 12, 0.72)',
+    border: '#fab005',
+  },
+  closed: {
+    label: 'Tertutup',
+    shortLabel: 'Tertutup',
+    color: '#ff8787',
+    bg: 'rgba(68, 22, 28, 0.75)',
+    border: '#fa5252',
+  },
+};
+
+export function normalizeGuildJoinMode(raw: unknown): GuildJoinMode {
+  if (raw === 'invite_only' || raw === 'closed') return raw;
+  return 'open';
+}
+
+export interface GuildJoinEligibility {
+  canJoinDirectly: boolean;
+  canRequestJoin: boolean;
+  reason: string | null;
+}
+
+export function checkGuildJoinEligibility(
+  guild: {
+    joinMode?: GuildJoinMode;
+    minTrophies?: number;
+    minLevel?: number;
+    memberCount: number;
+  },
+  player: {
+    trophies: number;
+    level: number;
+    alreadyInGuild?: boolean;
+  },
+  isInvited = false
+): GuildJoinEligibility {
+  if (player.alreadyInGuild) {
+    return {
+      canJoinDirectly: false,
+      canRequestJoin: false,
+      reason: 'Kamu sudah tergabung di guild lain.',
+    };
+  }
+  if (guild.memberCount >= GUILD_MAX_MEMBERS) {
+    return {
+      canJoinDirectly: false,
+      canRequestJoin: false,
+      reason: 'Guild sudah penuh (25/25).',
+    };
+  }
+  const mode = normalizeGuildJoinMode(guild.joinMode);
+  if (mode === 'closed' && !isInvited) {
+    return {
+      canJoinDirectly: false,
+      canRequestJoin: false,
+      reason: 'Guild sedang tertutup.',
+    };
+  }
+  const minTrophies = Math.max(0, Math.floor(Number(guild.minTrophies || 0)));
+  const minLevel = Math.max(1, Math.floor(Number(guild.minLevel || 1)));
+  if (!isInvited) {
+    if (player.trophies < minTrophies) {
+      return {
+        canJoinDirectly: false,
+        canRequestJoin: false,
+        reason: `Minimal ${minTrophies} trofi (kamu: ${player.trophies}).`,
+      };
+    }
+    if (player.level < minLevel) {
+      return {
+        canJoinDirectly: false,
+        canRequestJoin: false,
+        reason: `Minimal Lv.${minLevel} (kamu: Lv.${player.level}).`,
+      };
+    }
+  }
+  if (mode === 'invite_only' && !isInvited) {
+    return {
+      canJoinDirectly: false,
+      canRequestJoin: true,
+      reason: null,
+    };
+  }
+  return {
+    canJoinDirectly: true,
+    canRequestJoin: false,
+    reason: null,
+  };
+}
 
 export const GUILD_MAX_MEMBERS = 25;
 export const GUILD_WAR_MAX_REPS = 3;

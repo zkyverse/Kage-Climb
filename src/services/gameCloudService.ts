@@ -13,12 +13,14 @@ import {
   where,
 } from 'firebase/firestore';
 import { OperationType, auth, db, handleFirestoreError } from '../firebase';
+import { getAccountLevelInfo } from '../game/levels';
 import { rankLeaderboard, rankRushLeaderboard } from '../game/logic';
 import { SpecialTitleId, getTitleRank, isValidSpecialTitle } from '../game/ranks';
 import {
   LEADERBOARD_LIMIT,
   BiomeId,
   LeaderboardEntry,
+  LevelLeaderboardEntry,
   RushLeaderboardEntry,
   Side,
 } from '../game/types';
@@ -109,7 +111,7 @@ async function enrichEntriesWithLiveProfiles<
         const trophies = Math.max(0, Math.floor(Number(data.trophies || 0)));
         const specialTitle = isValidSpecialTitle(data.specialTitle) ? data.specialTitle : null;
         const rank = getTitleRank(trophies, isGM, specialTitle);
-        const liveName = String(data.username || data.displayName || '').trim().slice(0, 16);
+        const liveName = String(data.username || data.displayName || '').trim().slice(0, 20);
         const nickStyle = typeof data.equippedNickStyle === 'string' ? data.equippedNickStyle : null;
         profileMap.set(uid, {
           name: liveName,
@@ -203,7 +205,7 @@ export async function submitCloudClassicScore(payload: {
 
     await setDoc(docRef, {
       uid: payload.uid,
-      playerName: payload.playerName.trim().slice(0, 16) || 'NINJA',
+      playerName: payload.playerName.trim().slice(0, 20) || 'NINJA',
       score: safeScore,
       height: Math.min(50000, Math.max(1, Math.round(payload.height))),
       bestCombo: Math.min(50000, Math.max(0, Math.round(payload.bestCombo))),
@@ -277,7 +279,7 @@ export async function submitCloudRushScore(payload: {
 
     await setDoc(docRef, {
       uid: payload.uid,
-      playerName: payload.playerName.trim().slice(0, 16) || 'NINJA',
+      playerName: payload.playerName.trim().slice(0, 20) || 'NINJA',
       timeMs: safeTimeMs,
       height: SUMMIT_RUSH_HEIGHT,
       bestCombo: Math.min(5000, Math.max(0, Math.round(payload.bestCombo))),
@@ -288,6 +290,77 @@ export async function submitCloudRushScore(payload: {
     return { id: payload.uid, updated: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchCloudLevelLeaderboard(): Promise<LevelLeaderboardEntry[]> {
+  const path = 'scores_level';
+  try {
+    const q = query(
+      collection(db, path),
+      where('accountExp', '>=', 1),
+      orderBy('accountExp', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const byUid = new Map<string, LevelLeaderboardEntry>();
+    for (const d of snap.docs) {
+      const data = d.data();
+      const uid = typeof data.uid === 'string' && data.uid ? data.uid : d.id;
+      const accountExp = Math.max(0, Math.floor(Number(data.accountExp || 0)));
+      if (accountExp <= 0) continue;
+      const existing = byUid.get(uid);
+      if (existing && existing.accountExp >= accountExp) continue;
+      const level = getAccountLevelInfo(accountExp).level;
+      const isGameMaster = Boolean(data.isGameMaster);
+      const rawTitle =
+        typeof data.title === 'string' && data.title.trim() ? data.title.trim() : undefined;
+      byUid.set(uid, {
+        id: d.id,
+        uid,
+        name: String(data.playerName || 'NINJA'),
+        accountExp,
+        level,
+        title: rawTitle,
+        isGameMaster,
+        updatedAt: data.updatedAt?.toMillis?.() ?? Date.now(),
+      });
+    }
+    const ranked = Array.from(byUid.values())
+      .sort((a, b) => b.accountExp - a.accountExp || a.updatedAt - b.updatedAt)
+      .slice(0, LEADERBOARD_LIMIT);
+    return await enrichEntriesWithLiveProfiles(ranked);
+  } catch {
+    return [];
+  }
+}
+
+export async function syncCloudLevelEntry(payload: {
+  uid: string;
+  playerName: string;
+  accountExp: number;
+  title?: string;
+  isGameMaster?: boolean;
+}): Promise<void> {
+  if (!payload.uid) return;
+  const safeExp = Math.min(1_000_000_000, Math.max(0, Math.floor(payload.accountExp || 0)));
+  if (safeExp <= 0) return;
+  const level = getAccountLevelInfo(safeExp).level;
+  const safeTitle = (payload.title || (payload.isGameMaster ? 'Game Master' : 'Pemula Bayangan'))
+    .trim()
+    .slice(0, 24);
+  try {
+    await setDoc(doc(db, 'scores_level', payload.uid), {
+      uid: payload.uid,
+      playerName: payload.playerName.trim().slice(0, 20) || 'NINJA',
+      accountExp: safeExp,
+      accountLevel: level,
+      title: safeTitle,
+      isGameMaster: Boolean(payload.isGameMaster),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal if temporarily offline
   }
 }
 

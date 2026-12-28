@@ -1,5 +1,6 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
+import { getAccountLevelInfo } from '../game/levels';
 import { SpecialTitleId, isValidSpecialTitle } from '../game/ranks';
 
 export interface PlayerInspectData {
@@ -8,6 +9,8 @@ export interface PlayerInspectData {
   bio: string;
   createdAtMs: number | null;
   trophies: number;
+  accountExp: number;
+  accountLevel: number;
   isGameMaster: boolean;
   specialTitle: SpecialTitleId | null;
   equippedSkin: string;
@@ -68,6 +71,8 @@ export async function fetchPlayerInspectByUid(uid: string): Promise<PlayerInspec
     bio: typeof d.bio === 'string' ? d.bio : '',
     createdAtMs,
     trophies: Math.max(0, Math.floor(Number(d.trophies || 0))),
+    accountExp: Math.max(0, Math.floor(Number(d.accountExp || 0))),
+    accountLevel: getAccountLevelInfo(Math.max(0, Math.floor(Number(d.accountExp || 0)))).level,
     isGameMaster: Boolean(d.isGameMaster),
     specialTitle: isValidSpecialTitle(d.specialTitle) ? d.specialTitle : null,
     equippedSkin: typeof d.equippedSkin === 'string' && d.equippedSkin ? d.equippedSkin : 'default',

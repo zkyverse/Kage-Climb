@@ -27,6 +27,7 @@ import {
   isSnowEventActive,
   isSoulEventActive,
 } from './game/events';
+import { calculateRunAccountExp } from './game/levels';
 import { rankLeaderboard, rankRushLeaderboard } from './game/logic';
 import { getTitleRank, isGameMasterAccount } from './game/ranks';
 import { SeasonClaimDoc } from './game/seasons';
@@ -37,11 +38,13 @@ import {
   type GameMode,
   type HudSnapshot,
   type LeaderboardEntry,
+  type LevelLeaderboardEntry,
   type RushLeaderboardEntry,
   type Side,
 } from './game/types';
 import {
   PlayerProfile,
+  addAccountExp,
   ensureUserProfile,
   isExplicitAuthInProgress,
   logoutAccount,
@@ -50,21 +53,27 @@ import {
 } from './services/authService';
 import {
   BanRecord,
+  GiftDoc,
   QrisOrderDoc,
   addWalletCurrency,
   checkUserBan,
+  claimIncomingGift,
   claimSeasonReward,
   subscribeCustomSkins,
   subscribeGlobalEvents,
+  subscribeMyCoGmStatus,
+  subscribeMyIncomingGifts,
   subscribeMyQrisOrders,
   subscribeMySeasonClaims,
 } from './services/economyService';
 import {
   DuelRoomData,
   fetchCloudClassicLeaderboard,
+  fetchCloudLevelLeaderboard,
   fetchCloudRushLeaderboard,
   submitCloudClassicScore,
   submitCloudRushScore,
+  syncCloudLevelEntry,
 } from './services/gameCloudService';
 import {
   recordGuildMissionClimb,
@@ -89,6 +98,7 @@ export default function App() {
   const [showShopModal, setShowShopModal] = useState(false);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showGmPanel, setShowGmPanel] = useState(false);
+  const [isCoGm, setIsCoGm] = useState(false);
   const [showTitleTiersModal, setShowTitleTiersModal] = useState(false);
   const [showDuelLobby, setShowDuelLobby] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<{
@@ -98,6 +108,7 @@ export default function App() {
   } | null>(null);
   const [buyingQrisItem, setBuyingQrisItem] = useState<QrisTargetItem | null>(null);
   const [friendPairIds, setFriendPairIds] = useState<string[]>([]);
+  const [friendUids, setFriendUids] = useState<string[]>([]);
   const [friendUnreadTotal, setFriendUnreadTotal] = useState(0);
   const [friendUnreadByPair, setFriendUnreadByPair] = useState<Record<string, number>>({});
   const [guildUnreadCount, setGuildUnreadCount] = useState(0);
@@ -107,12 +118,14 @@ export default function App() {
   const [customSkins, setCustomSkins] = useState<NinjaSkinDef[]>([]);
   const [myQrisOrders, setMyQrisOrders] = useState<QrisOrderDoc[]>([]);
   const [mySeasonClaims, setMySeasonClaims] = useState<SeasonClaimDoc[]>([]);
+  const [myIncomingGifts, setMyIncomingGifts] = useState<GiftDoc[]>([]);
   const [banRecord, setBanRecord] = useState<BanRecord | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [eventTickNow, setEventTickNow] = useState(() => Date.now());
 
   const [cloudClassic, setCloudClassic] = useState<LeaderboardEntry[]>([]);
   const [cloudRush, setCloudRush] = useState<RushLeaderboardEntry[]>([]);
+  const [cloudLevel, setCloudLevel] = useState<LevelLeaderboardEntry[]>([]);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [leaderboardTab, setLeaderboardTab] = useState<LeaderboardTab>('rush');
   const [highlightEntryId, setHighlightEntryId] = useState<string | null>(null);
@@ -210,6 +223,8 @@ export default function App() {
       setBanRecord(null);
       setMySeasonClaims([]);
       setMyQrisOrders([]);
+      setMyIncomingGifts([]);
+      setIsCoGm(false);
       return;
     }
     const uid = profile.uid;
@@ -219,10 +234,14 @@ export default function App() {
     });
     const unsubClaims = subscribeMySeasonClaims(uid, setMySeasonClaims);
     const unsubOrders = subscribeMyQrisOrders(uid, setMyQrisOrders);
+    const unsubGifts = subscribeMyIncomingGifts(uid, setMyIncomingGifts);
+    const unsubCoGm = subscribeMyCoGmStatus(uid, setIsCoGm);
     return () => {
       active = false;
       unsubClaims();
       unsubOrders();
+      unsubGifts();
+      unsubCoGm();
     };
   }, [profile?.uid]);
 
@@ -235,6 +254,7 @@ export default function App() {
   useEffect(() => {
     if (!profile?.uid) {
       setFriendPairIds([]);
+      setFriendUids([]);
       setFriendUnreadTotal(0);
       setFriendUnreadByPair({});
       setGuildUnreadCount(0);
@@ -242,6 +262,7 @@ export default function App() {
     }
     const unsubFriends = subscribeFriendships(profile.uid, (list) => {
       setFriendPairIds(list.map((f) => f.pairId));
+      setFriendUids(list.map((f) => f.friendUid).filter(Boolean));
     });
     const unsubGuildUnread = subscribeGuildUnreadCount(
       profile.uid,
@@ -300,16 +321,35 @@ export default function App() {
 
   const refreshLeaderboards = useCallback(async () => {
     try {
-      const [classicList, rushList] = await Promise.all([
+      const [classicList, rushList, levelList] = await Promise.all([
         fetchCloudClassicLeaderboard(),
         fetchCloudRushLeaderboard(),
+        fetchCloudLevelLeaderboard(),
       ]);
       setCloudClassic(rankLeaderboard(classicList, LEADERBOARD_LIMIT));
       setCloudRush(rankRushLeaderboard(rushList, LEADERBOARD_LIMIT));
+      setCloudLevel(levelList);
     } catch {
       // Keep last known online leaderboard cleanly on transient offline errors
     }
   }, []);
+
+  // Keep signed-in player's Level leaderboard entry synced on load/account change
+  useEffect(() => {
+    if (!profile?.uid || !profile.accountExp || profile.accountExp <= 0) return;
+    const rankLabel = getTitleRank(
+      profile.trophies,
+      profile.isGameMaster,
+      profile.specialTitle
+    ).label;
+    void syncCloudLevelEntry({
+      uid: profile.uid,
+      playerName: profile.username,
+      accountExp: profile.accountExp,
+      title: rankLabel,
+      isGameMaster: profile.isGameMaster,
+    });
+  }, [profile?.uid, profile?.accountExp, profile?.username, profile?.trophies, profile?.isGameMaster, profile?.specialTitle]);
 
   useEffect(() => {
     void refreshLeaderboards();
@@ -358,15 +398,26 @@ export default function App() {
     engineRef.current?.setSuspended(overlayBlocksCanvas);
   }, [overlayBlocksCanvas]);
 
-  const topClassic = useMemo(
-    () => rankLeaderboard(cloudClassic, LEADERBOARD_LIMIT),
-    [cloudClassic]
-  );
+  const topClassic = useMemo(() => {
+    const filtered = eventsConfig.gmHideClassic
+      ? cloudClassic.filter((e) => !e.isGameMaster && e.title !== 'Game Master')
+      : cloudClassic;
+    return rankLeaderboard(filtered, LEADERBOARD_LIMIT);
+  }, [cloudClassic, eventsConfig.gmHideClassic]);
 
-  const topRush = useMemo(
-    () => rankRushLeaderboard(cloudRush, LEADERBOARD_LIMIT),
-    [cloudRush]
-  );
+  const topRush = useMemo(() => {
+    const filtered = eventsConfig.gmHideRush
+      ? cloudRush.filter((e) => !e.isGameMaster && e.title !== 'Game Master')
+      : cloudRush;
+    return rankRushLeaderboard(filtered, LEADERBOARD_LIMIT);
+  }, [cloudRush, eventsConfig.gmHideRush]);
+
+  const topLevel = useMemo(() => {
+    const filtered = eventsConfig.gmHideLevel
+      ? cloudLevel.filter((e) => !e.isGameMaster && e.title !== 'Game Master')
+      : cloudLevel;
+    return filtered.slice(0, LEADERBOARD_LIMIT);
+  }, [cloudLevel, eventsConfig.gmHideLevel]);
 
   useEffect(() => {
     engineRef.current?.setLeaderboard(topClassic);
@@ -429,11 +480,14 @@ export default function App() {
       return;
     }
 
-    const eligible =
+    const scoreEligible =
       (summary.mode === 'classic' && summary.score > 0) ||
       (summary.mode === 'rush' && summary.outcome === 'victory');
+    const rewardEligible =
+      (summary.mode === 'classic' && summary.height > 0) ||
+      (summary.mode === 'rush' && summary.height > 0);
 
-    if (!eligible) {
+    if (!scoreEligible && !rewardEligible) {
       setAutoSaveStatus('idle');
       return;
     }
@@ -443,12 +497,12 @@ export default function App() {
     submittedRunKeyRef.current = runKey;
 
     if (!profile) {
-      setAutoSaveStatus('login_hint');
+      setAutoSaveStatus(scoreEligible ? 'login_hint' : 'idle');
       return;
     }
 
     let cancelled = false;
-    setAutoSaveStatus('saving');
+    setAutoSaveStatus(scoreEligible ? 'saving' : 'idle');
 
     const submitAuto = async () => {
       // Record activity timestamp to reset Legenda Rembulan decay timer
@@ -476,6 +530,25 @@ export default function App() {
         });
       }
 
+      // Award Account EXP for leveling up (displayed only inside Profile modal, never lobby)
+      const gainedExp = calculateRunAccountExp({
+        mode: summary.mode === 'rush' ? 'rush' : 'classic',
+        height: summary.height,
+        bestCombo: summary.bestCombo,
+        victory: summary.outcome === 'victory',
+      });
+      if (gainedExp > 0) {
+        void addAccountExp(profile, gainedExp).then((res) => {
+          if (!cancelled && res.saved) {
+            setProfile((prev) =>
+              prev
+                ? { ...prev, accountExp: res.accountExp, accountLevel: res.accountLevel }
+                : prev
+            );
+          }
+        });
+      }
+
       // Record height toward active Guild Mission (if player is in a guild)
       if (
         profile.guildId &&
@@ -490,6 +563,10 @@ export default function App() {
           profile.username,
           summary.height
         );
+      }
+
+      if (!scoreEligible) {
+        return;
       }
 
       const rank = getTitleRank(profile.trophies, profile.isGameMaster, profile.specialTitle);
@@ -696,13 +773,27 @@ export default function App() {
     try {
       const patch = await claimSeasonReward(profile, claim);
       setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
+      const expPart = claim.exp > 0 ? `, +${claim.exp} EXP` : '';
       showToast(
-        `Hadiah ${claim.seasonLabel} (#${claim.rank}): +${claim.trophies} Trofi, +${claim.coins} Koin, +${claim.crystals} Crystal!`
+        `Hadiah ${claim.seasonLabel} (#${claim.rank}): +${claim.trophies} Trofi, +${claim.coins} Koin, +${claim.crystals} Crystal${expPart}!`
       );
     } catch {
       showToast('Gagal mengklaim hadiah musim.');
     }
   }, [profile, mySeasonClaims, showToast]);
+
+  const handleClaimGift = useCallback(async () => {
+    if (!profile || myIncomingGifts.length === 0) return;
+    const gift = myIncomingGifts[0];
+    try {
+      const patch = await claimIncomingGift(profile, gift);
+      setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
+      const note = gift.message ? ` ("${gift.message}")` : '';
+      showToast(`🎁 Hadiah dari ${gift.senderName}: ${gift.itemName} diterima!${note}`);
+    } catch {
+      showToast('Gagal mengklaim hadiah.');
+    }
+  }, [profile, myIncomingGifts, showToast]);
 
   const handleTriggerLobbyEmote = useCallback((emoteId: EmoteId) => {
     engineRef.current?.triggerEmote(emoteId);
@@ -718,11 +809,27 @@ export default function App() {
 
   const handleDuelComplete = useCallback(
     (winnerUid: string) => {
+      if (profile) {
+        const won = winnerUid === profile.uid;
+        const gainedExp = calculateRunAccountExp({
+          mode: 'duel',
+          height: 100,
+          bestCombo: 0,
+          victory: won,
+        });
+        void addAccountExp(profile, gainedExp).then((res) => {
+          if (res.saved) {
+            setProfile((prev) =>
+              prev ? { ...prev, accountExp: res.accountExp, accountLevel: res.accountLevel } : prev
+            );
+          }
+        });
+      }
       if (activeWarContext) {
         void recordGuildWarRoundResult(activeWarContext.warId, activeWarContext.slot, winnerUid);
       }
     },
-    [activeWarContext]
+    [activeWarContext, profile]
   );
 
   const bestScore = topClassic.length > 0 ? topClassic[0].score : 0;
@@ -763,7 +870,14 @@ export default function App() {
             onClaimTopSeason={() => {
               void handleClaimTopSeason();
             }}
-            onOpenGmPanel={profile?.isGameMaster ? () => setShowGmPanel(true) : undefined}
+            pendingGiftsCount={myIncomingGifts.length}
+            onClaimGift={() => {
+              void handleClaimGift();
+            }}
+            isCoGm={isCoGm}
+            onOpenGmPanel={
+              profile?.isGameMaster || isCoGm ? () => setShowGmPanel(true) : undefined
+            }
             onTriggerEmote={handleTriggerLobbyEmote}
             onBuyEmote={(emote) =>
               setBuyingQrisItem({
@@ -846,6 +960,7 @@ export default function App() {
           initialTab={leaderboardTab}
           classicEntries={topClassic}
           rushEntries={topRush}
+          levelEntries={topLevel}
           highlightId={highlightEntryId}
           onInspectPlayer={(target) => setInspectTarget(target)}
           onClose={() => setShowLeaderboard(false)}
@@ -915,6 +1030,8 @@ export default function App() {
           profile={profile}
           customSkins={customSkins}
           myQrisOrders={myQrisOrders}
+          skinPricing={eventsConfig.skinPricing}
+          shopBundles={eventsConfig.shopBundles}
           tokenLabel={activeTokenLabel}
           snowActive={snowActive}
           seasonalActive={effectiveSeasonal.active && effectiveSeasonal.theme !== 'snow'}
@@ -924,6 +1041,7 @@ export default function App() {
             setShowShopModal(false);
             handleTriggerLobbyEmote(emoteId);
           }}
+          onToast={showToast}
           onRequireLogin={() => {
             setShowAuthModal(true);
           }}
@@ -940,12 +1058,14 @@ export default function App() {
         />
       )}
 
-      {/* Exclusive GM Control Panel (6 Tabs) */}
-      {!inDuel && profile?.isGameMaster && (
+      {/* GM Utama / Co-GM Control Panel */}
+      {!inDuel && (profile?.isGameMaster || isCoGm) && (
         <GmPanelModal
           open={showGmPanel}
           eventsConfig={eventsConfig}
           customSkins={customSkins}
+          isCoGmOnly={!profile?.isGameMaster && isCoGm}
+          actorUid={profile?.uid || ''}
           onClose={() => setShowGmPanel(false)}
         />
       )}
@@ -959,6 +1079,7 @@ export default function App() {
           isSelf={Boolean(
             inspectTarget.isSelf || (inspectTarget.uid && inspectTarget.uid === profile?.uid)
           )}
+          isFriend={Boolean(inspectTarget.uid && friendUids.includes(inspectTarget.uid))}
           onBioSaved={(bio) => handleProfilePatched({ bio })}
           onOpenAccountSettings={() => {
             setInspectTarget(null);

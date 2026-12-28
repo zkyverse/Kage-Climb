@@ -26,12 +26,19 @@ import {
   RushLeaderboardEntry,
 } from './types';
 import {
+  CO_GM_MAX_BAN_HOURS,
+  CO_GM_MAX_BAN_MS,
   DECAY_FLOOR_TROPHIES,
   LEGEND_RANK_MIN_TROPHIES,
   applyDuelTrophyDelta,
   computeInactivityDecay,
+  deriveUsernameSlug,
   getTitleRank,
   isGameMasterAccount,
+  isValidGmNickname,
+  isValidNicknameForRole,
+  normalizeNicknameForRole,
+  sanitizeGmNickname,
 } from './ranks';
 import {
   DEFAULT_GLOBAL_EVENTS,
@@ -41,12 +48,16 @@ import {
   isSoulEventActive,
 } from './events';
 import {
+  DEFAULT_SHOP_BUNDLES,
   NINJA_SKINS,
   canAffordSkin,
   getAllSkins,
+  getEffectiveBundles,
   getNinjaSkin,
   isSkinUnlocked,
   registerCustomSkins,
+  resolveBundlePricing,
+  resolveSkinPricing,
   sortSkinsByRarity,
 } from './skins';
 import { BGM_TRACKS, getBgmTrackById } from './audio';
@@ -57,6 +68,14 @@ import {
 } from './nickStyles';
 import { getCurrentSeasonKey, getSeasonRewardForRank } from './seasons';
 import { getEmoteDef, isEmoteUnlocked } from './emotes';
+import {
+  MAX_ACCOUNT_LEVEL,
+  POST_100_STEP_EXP,
+  calculateRunAccountExp,
+  expRequiredForAccountLevel,
+  getAccountLevelInfo,
+  getAccountLevelTier,
+} from './levels';
 
 function seededRng(seed: number): () => number {
   return createSeededRng(seed);
@@ -322,6 +341,7 @@ import {
   GUILD_WAR_WIN_EXP,
   HELP_REQUEST_COOLDOWN_MS,
   HELP_REQUEST_LIMITS,
+  checkGuildJoinEligibility,
   computeGuildWarScore,
   countUnreadMessages,
   createEmptyWarRounds,
@@ -339,6 +359,7 @@ import {
   isValidRandomGuildTag,
   makeFriendPairId,
   matchesGuildSearch,
+  normalizeGuildJoinMode,
   sanitizeGuildTag,
 } from './guild';
 
@@ -436,6 +457,7 @@ test('random 5-char alphanumeric guild tags, deterministic fallback, search, cha
   assert.equal(getSeasonRewardForRank(11).coins, 0);
   assert.equal(getSeasonRewardForRank(11).trophies, 0);
   assert.equal(getSeasonRewardForRank(11).crystals, 0);
+  assert.equal(getSeasonRewardForRank(11).exp, 0);
 
   const msgs = [
     { id: '1', senderUid: 'a', createdAtMs: 1 },
@@ -460,9 +482,9 @@ test('random 5-char alphanumeric guild tags, deterministic fallback, search, cha
 });
 
 test('skins unlock logic (GM unlocks all), affordability, and Santa Rusa 2026 metadata', () => {
-  assert.equal(NINJA_SKINS.length, 18);
-  assert.equal(NINJA_SKINS.filter((s) => !s.gmOnly).length, 17);
-  assert.equal(NINJA_SKINS.filter((s) => s.rarity === 'legend').length, 7);
+  assert.equal(NINJA_SKINS.length, 25);
+  assert.equal(NINJA_SKINS.filter((s) => !s.gmOnly).length, 24);
+  assert.equal(NINJA_SKINS.filter((s) => s.rarity === 'legend').length, 11);
 
   const sutra = getNinjaSkin('sutra_noir');
   assert.equal(sutra.currency, 'souls');
@@ -702,12 +724,12 @@ test('Legenda Rembulan inactivity decay floors cleanly at 590 trophies', () => {
 });
 
 test('weekly season reward curve and Friday 15:00 WIB season key rollover work accurately', () => {
-  assert.deepEqual(getSeasonRewardForRank(1), { rank: 1, trophies: 45, coins: 80, crystals: 8 });
-  assert.deepEqual(getSeasonRewardForRank(2), { rank: 2, trophies: 32, coins: 55, crystals: 6 });
-  assert.deepEqual(getSeasonRewardForRank(3), { rank: 3, trophies: 24, coins: 40, crystals: 4 });
-  assert.deepEqual(getSeasonRewardForRank(5), { rank: 5, trophies: 16, coins: 25, crystals: 3 });
-  assert.deepEqual(getSeasonRewardForRank(10), { rank: 10, trophies: 10, coins: 15, crystals: 2 });
-  assert.deepEqual(getSeasonRewardForRank(11), { rank: 11, trophies: 0, coins: 0, crystals: 0 });
+  assert.deepEqual(getSeasonRewardForRank(1), { rank: 1, trophies: 45, coins: 80, crystals: 8, exp: 500 });
+  assert.deepEqual(getSeasonRewardForRank(2), { rank: 2, trophies: 32, coins: 55, crystals: 6, exp: 400 });
+  assert.deepEqual(getSeasonRewardForRank(3), { rank: 3, trophies: 24, coins: 40, crystals: 4, exp: 350 });
+  assert.deepEqual(getSeasonRewardForRank(5), { rank: 5, trophies: 16, coins: 25, crystals: 3, exp: 250 });
+  assert.deepEqual(getSeasonRewardForRank(10), { rank: 10, trophies: 10, coins: 15, crystals: 2, exp: 150 });
+  assert.deepEqual(getSeasonRewardForRank(11), { rank: 11, trophies: 0, coins: 0, crystals: 0, exp: 0 });
 
   // Friday 2026-12-25 14:55 WIB (07:55 UTC) vs 15:05 WIB (08:05 UTC)
   const beforeReset = Date.UTC(2026, 11, 25, 7, 55, 0);
@@ -847,3 +869,288 @@ test('guild level tiers (1-10, 11-13, 14-15, 16-17, 18-19, 20+), steeper EXP cur
   assert.equal(HELP_REQUEST_LIMITS.souls.maxAmount, 5);
   assert.equal(HELP_REQUEST_LIMITS.souls.donateStep, 1);
 });
+
+test('account level curve (Lv.1-100), cap, and run EXP calculation work accurately', () => {
+  assert.equal(MAX_ACCOUNT_LEVEL, 100);
+  // Strictly monotonic across all 100 levels (covering 1-5, 6-10, 11-15, 16-25, 26-50, 51-100)
+  for (let lv = 2; lv <= MAX_ACCOUNT_LEVEL; lv++) {
+    assert.ok(
+      expRequiredForAccountLevel(lv) > expRequiredForAccountLevel(lv - 1),
+      `expected EXP at Lv.${lv} (${expRequiredForAccountLevel(lv)}) > Lv.${lv - 1} (${expRequiredForAccountLevel(lv - 1)})`
+    );
+  }
+  // Exact band anchors
+  assert.equal(expRequiredForAccountLevel(1), 100);
+  assert.equal(expRequiredForAccountLevel(5), 300);
+  assert.equal(expRequiredForAccountLevel(6), 380);
+  assert.equal(expRequiredForAccountLevel(10), 700);
+  assert.equal(expRequiredForAccountLevel(11), 820);
+  assert.equal(expRequiredForAccountLevel(15), 1300);
+  assert.equal(expRequiredForAccountLevel(16), 1450);
+  assert.equal(expRequiredForAccountLevel(25), 2710);
+  assert.equal(expRequiredForAccountLevel(26), 2900);
+  assert.equal(expRequiredForAccountLevel(50), 6740);
+  assert.equal(expRequiredForAccountLevel(51), 7000);
+  assert.equal(expRequiredForAccountLevel(100), 16800);
+
+  // Progression and Lv.100 cap
+  const lv1 = getAccountLevelInfo(0);
+  assert.equal(lv1.level, 1);
+  assert.equal(lv1.currentExp, 0);
+  assert.equal(lv1.nextLevelExp, 100);
+  assert.equal(lv1.isMax, false);
+
+  const lv2 = getAccountLevelInfo(125);
+  assert.equal(lv2.level, 2);
+  assert.equal(lv2.currentExp, 25);
+  assert.equal(lv2.nextLevelExp, 150);
+
+  // Unlimited progression past Lv.100 using constant Lv.100 step cost (16,800 EXP)
+  assert.equal(POST_100_STEP_EXP, 16800);
+  assert.equal(expRequiredForAccountLevel(101), 16800);
+  assert.equal(expRequiredForAccountLevel(150), 16800);
+  const lv100Exact = getAccountLevelInfo(728_500);
+  assert.equal(lv100Exact.level, 100);
+  assert.equal(lv100Exact.currentExp, 0);
+  assert.equal(lv100Exact.nextLevelExp, 16800);
+  assert.equal(lv100Exact.isMax, false);
+  const lv102 = getAccountLevelInfo(728_500 + 16_800 * 2 + 4_200);
+  assert.equal(lv102.level, 102);
+  assert.equal(lv102.currentExp, 4_200);
+  assert.equal(lv102.nextLevelExp, 16800);
+  assert.equal(lv102.isMax, false);
+  assert.equal(getAccountLevelTier(102).id, 'grandmaster');
+
+  // Run EXP calculation (0 at 0m, 5 EXP under 20m, full formula at 20m+)
+  assert.equal(calculateRunAccountExp({ mode: 'classic', height: 0, bestCombo: 0 }), 0);
+  assert.equal(calculateRunAccountExp({ mode: 'classic', height: 5, bestCombo: 3 }), 5);
+  assert.equal(calculateRunAccountExp({ mode: 'classic', height: 19, bestCombo: 10 }), 5);
+  assert.equal(calculateRunAccountExp({ mode: 'classic', height: 20, bestCombo: 0 }), 31);
+  assert.equal(calculateRunAccountExp({ mode: 'classic', height: 50, bestCombo: 10 }), 60);
+  assert.equal(calculateRunAccountExp({ mode: 'classic', height: 1000, bestCombo: 100 }), 250);
+  assert.equal(calculateRunAccountExp({ mode: 'rush', height: 80, bestCombo: 20, victory: true }), 80);
+  assert.equal(calculateRunAccountExp({ mode: 'rush', height: 0, bestCombo: 0, victory: false }), 0);
+  assert.equal(calculateRunAccountExp({ mode: 'rush', height: 8, bestCombo: 2, victory: false }), 5);
+  assert.equal(calculateRunAccountExp({ mode: 'rush', height: 19, bestCombo: 4, victory: false }), 5);
+  assert.equal(calculateRunAccountExp({ mode: 'rush', height: 40, bestCombo: 5, victory: false }), 32);
+  assert.equal(calculateRunAccountExp({ mode: 'duel', height: 100, bestCombo: 15, victory: true }), 90);
+  assert.equal(calculateRunAccountExp({ mode: 'duel', height: 80, bestCombo: 10, victory: false }), 35);
+});
+
+test('guild join eligibility enforces mode, trophy/level gates, member cap, and invite bypass', () => {
+  assert.equal(normalizeGuildJoinMode('open'), 'open');
+  assert.equal(normalizeGuildJoinMode('invite_only'), 'invite_only');
+  assert.equal(normalizeGuildJoinMode('closed'), 'closed');
+  assert.equal(normalizeGuildJoinMode('invalid'), 'open');
+
+  // Open guild within requirements
+  const openOk = checkGuildJoinEligibility(
+    { joinMode: 'open', minTrophies: 100, minLevel: 5, memberCount: 10 },
+    { trophies: 150, level: 6 }
+  );
+  assert.equal(openOk.canJoinDirectly, true);
+  assert.equal(openOk.canRequestJoin, false);
+  assert.equal(openOk.reason, null);
+
+  // Already in a guild
+  const inGuild = checkGuildJoinEligibility(
+    { joinMode: 'open', minTrophies: 0, minLevel: 1, memberCount: 5 },
+    { trophies: 500, level: 20, alreadyInGuild: true }
+  );
+  assert.equal(inGuild.canJoinDirectly, false);
+  assert.equal(inGuild.canRequestJoin, false);
+  assert.ok(inGuild.reason);
+
+  // Full guild (25/25)
+  const full = checkGuildJoinEligibility(
+    { joinMode: 'open', minTrophies: 0, minLevel: 1, memberCount: 25 },
+    { trophies: 500, level: 20 }
+  );
+  assert.equal(full.canJoinDirectly, false);
+  assert.equal(full.canRequestJoin, false);
+
+  // Closed guild blocks non-invited, allows invited bypass
+  const closedBlocked = checkGuildJoinEligibility(
+    { joinMode: 'closed', minTrophies: 0, minLevel: 1, memberCount: 5 },
+    { trophies: 500, level: 20 },
+    false
+  );
+  assert.equal(closedBlocked.canJoinDirectly, false);
+  assert.equal(closedBlocked.canRequestJoin, false);
+
+  const closedInvited = checkGuildJoinEligibility(
+    { joinMode: 'closed', minTrophies: 500, minLevel: 30, memberCount: 5 },
+    { trophies: 10, level: 1 },
+    true
+  );
+  assert.equal(closedInvited.canJoinDirectly, true);
+
+  // Trophy and level gates
+  const lowTrophy = checkGuildJoinEligibility(
+    { joinMode: 'open', minTrophies: 200, minLevel: 5, memberCount: 5 },
+    { trophies: 150, level: 10 }
+  );
+  assert.equal(lowTrophy.canJoinDirectly, false);
+  assert.match(lowTrophy.reason || '', /200 trofi/);
+
+  const lowLevel = checkGuildJoinEligibility(
+    { joinMode: 'open', minTrophies: 100, minLevel: 12, memberCount: 5 },
+    { trophies: 300, level: 8 }
+  );
+  assert.equal(lowLevel.canJoinDirectly, false);
+  assert.match(lowLevel.reason || '', /Lv\.12/);
+
+  // Invite-only guild allows request when meeting requirements, direct join when invited
+  const inviteReq = checkGuildJoinEligibility(
+    { joinMode: 'invite_only', minTrophies: 100, minLevel: 5, memberCount: 5 },
+    { trophies: 120, level: 5 },
+    false
+  );
+  assert.equal(inviteReq.canJoinDirectly, false);
+  assert.equal(inviteReq.canRequestJoin, true);
+
+  const inviteBypass = checkGuildJoinEligibility(
+    { joinMode: 'invite_only', minTrophies: 500, minLevel: 20, memberCount: 5 },
+    { trophies: 50, level: 2 },
+    true
+  );
+  assert.equal(inviteBypass.canJoinDirectly, true);
+  assert.equal(inviteBypass.canRequestJoin, false);
+});
+
+test('account level crest tiers escalate cleanly from bronze to grandmaster Lv.100', () => {
+  const cases = [
+    { lv: 1, id: 'bronze', engraved: false, hasCrown: false, hasWings: false, shimmer: false },
+    { lv: 9, id: 'bronze', engraved: false, hasCrown: false, hasWings: false, shimmer: false },
+    { lv: 10, id: 'jade', engraved: false, hasCrown: false, hasWings: false, shimmer: false },
+    { lv: 19, id: 'jade', engraved: false, hasCrown: false, hasWings: false, shimmer: false },
+    { lv: 20, id: 'sapphire', engraved: false, hasCrown: false, hasWings: false, shimmer: false },
+    { lv: 29, id: 'sapphire', engraved: false, hasCrown: false, hasWings: false, shimmer: false },
+    { lv: 30, id: 'amethyst', engraved: true, hasCrown: false, hasWings: false, shimmer: false },
+    { lv: 49, id: 'amethyst', engraved: true, hasCrown: false, hasWings: false, shimmer: false },
+    { lv: 50, id: 'gold_elite', engraved: true, hasCrown: true, hasWings: false, shimmer: true },
+    { lv: 74, id: 'gold_elite', engraved: true, hasCrown: true, hasWings: false, shimmer: true },
+    { lv: 75, id: 'crimson_legend', engraved: true, hasCrown: true, hasWings: true, shimmer: true },
+    { lv: 99, id: 'crimson_legend', engraved: true, hasCrown: true, hasWings: true, shimmer: true },
+    { lv: 100, id: 'grandmaster', engraved: true, hasCrown: true, hasWings: true, shimmer: true },
+    { lv: 150, id: 'grandmaster', engraved: true, hasCrown: true, hasWings: true, shimmer: true },
+  ] as const;
+
+  for (const c of cases) {
+    const tier = getAccountLevelTier(c.lv);
+    assert.equal(tier.id, c.id, `Lv.${c.lv} tier id mismatch`);
+    assert.equal(tier.engraved, c.engraved, `Lv.${c.lv} engraved mismatch`);
+    assert.equal(tier.hasCrown, c.hasCrown, `Lv.${c.lv} hasCrown mismatch`);
+    assert.equal(tier.hasWings, c.hasWings, `Lv.${c.lv} hasWings mismatch`);
+    assert.equal(tier.shimmer, c.shimmer, `Lv.${c.lv} shimmer mismatch`);
+  }
+});
+
+test('GM decorative nickname helpers, slug derivation, and Co-GM 24h ban limit work accurately', () => {
+  assert.equal(CO_GM_MAX_BAN_HOURS, 24);
+  assert.equal(CO_GM_MAX_BAN_MS, 24 * 60 * 60 * 1000);
+
+  // GM can use brackets, spaces, and tasteful ASCII symbols (max 20 chars)
+  assert.equal(sanitizeGmNickname('  [GM]   Pandu* ★  '), '[GM] Pandu*');
+  assert.equal(isValidGmNickname('[GM] Pandu*'), true);
+  assert.equal(isValidGmNickname('(Kage)-01!'), true);
+  assert.equal(isValidGmNickname('[]'), false);
+  assert.equal(isValidGmNickname('[1]'), false);
+  assert.equal(isValidGmNickname('a'.repeat(21)), false);
+
+  // Role-aware normalization & validation
+  assert.equal(normalizeNicknameForRole('[GM] Pandu!', true), '[GM] Pandu!');
+  assert.equal(normalizeNicknameForRole('[GM] Pandu!', false), 'GMPandu');
+  assert.equal(isValidNicknameForRole('[GM] Pandu*', true), true);
+  assert.equal(isValidNicknameForRole('[GM] Pandu*', false), false);
+  assert.equal(isValidNicknameForRole('Kage_99', false), true);
+  assert.equal(isValidNicknameForRole('Kage_99_123456789', false), false);
+
+  // Firestore lookup slug stays strictly lowercase alphanumeric/underscore (3-16 chars)
+  assert.equal(deriveUsernameSlug('[GM] Pandu*'), 'gmpandu');
+  assert.equal(deriveUsernameSlug('[]', 'gm'), 'ninja');
+  assert.equal(deriveUsernameSlug('[]', 'gmuser'), 'gmuser');
+  assert.match(deriveUsernameSlug('A!'), /^[a-z0-9_]{3,16}$/);
+});
+
+test('new Crystal/Soul skins, Lv.50 Kaisar Emas reward, dynamic pricing discounts, and bundles', () => {
+  // 6 recommended Crystal/Soul skins
+  const expectedNew: Array<[string, string, string, number]> = [
+    ['ksatria_es', 'epic', 'crystals', 65],
+    ['phoenix_bara', 'epic', 'souls', 130],
+    ['viper_racun', 'epic', 'souls', 120],
+    ['kaisar_naga_emas', 'legend', 'crystals', 170],
+    ['samurai_bulan_darah', 'legend', 'crystals', 160],
+    ['malaikat_jatuh', 'legend', 'souls', 240],
+  ];
+  for (const [id, rarity, currency, price] of expectedNew) {
+    const s = getNinjaSkin(id);
+    assert.equal(s.id, id);
+    assert.equal(s.rarity, rarity);
+    assert.equal(s.currency, currency);
+    assert.equal(s.price, price);
+  }
+
+  // Exclusive Lv.50 reward skin
+  const lv50 = getNinjaSkin('kaisar_emas_50');
+  assert.equal(lv50.unlockLevel, 50);
+  assert.equal(lv50.currency, 'free');
+  assert.equal(isSkinUnlocked('kaisar_emas_50', [], false, 49), false);
+  assert.equal(isSkinUnlocked('kaisar_emas_50', [], false, 50), true);
+  assert.equal(isSkinUnlocked('kaisar_emas_50', [], false, 120), true);
+  assert.equal(isSkinUnlocked('kaisar_emas_50', [], true, 1), true);
+
+  // Default 33% promo on Iblis Merah & Iblis Hitam (15k -> 10k)
+  const merahDefault = resolveSkinPricing(getNinjaSkin('iblis_merah'), null);
+  assert.equal(merahDefault.currency, 'idr');
+  assert.equal(merahDefault.originalPrice, 15000);
+  assert.equal(merahDefault.finalPrice, 10000);
+  assert.equal(merahDefault.hasDiscount, true);
+  assert.equal(merahDefault.discountPercent, 33);
+
+  // GM override: turn discount off & raise base price
+  const gmOff = resolveSkinPricing(getNinjaSkin('iblis_merah'), {
+    iblis_merah: { price: 20000, discountEnabled: false, discountPrice: 12000 },
+  });
+  assert.equal(gmOff.hasDiscount, false);
+  assert.equal(gmOff.finalPrice, 20000);
+
+  // GM override: invalid discount (>= base) ignored cleanly
+  const gmInvalid = resolveSkinPricing(getNinjaSkin('ksatria_es'), {
+    ksatria_es: { price: 65, discountEnabled: true, discountPrice: 80 },
+  });
+  assert.equal(gmInvalid.hasDiscount, false);
+  assert.equal(gmInvalid.finalPrice, 65);
+
+  // GM discount affects affordability check on currency skins
+  const discountedIce = { ksatria_es: { discountEnabled: true, discountPrice: 40 } };
+  assert.equal(canAffordSkin(getNinjaSkin('ksatria_es'), { coins: 0, crystals: 39, snowflakes: 0 }, discountedIce), false);
+  assert.equal(canAffordSkin(getNinjaSkin('ksatria_es'), { coins: 0, crystals: 40, snowflakes: 0 }, discountedIce), true);
+
+  // Default bundles & discount % calculation
+  const bundles = getEffectiveBundles(null, false);
+  assert.equal(bundles.length, DEFAULT_SHOP_BUNDLES.length);
+  assert.equal(bundles.length, 2);
+
+  const b1 = resolveBundlePricing(bundles[0]);
+  assert.equal(b1.originalPrice, 22000);
+  assert.equal(b1.finalPrice, 10000);
+  assert.equal(b1.hasDiscount, true);
+  assert.equal(b1.discountPercent, 55);
+
+  const b2 = resolveBundlePricing(bundles[1]);
+  assert.equal(b2.originalPrice, 20000);
+  assert.equal(b2.finalPrice, 10000);
+  assert.equal(b2.hasDiscount, true);
+  assert.equal(b2.discountPercent, 50);
+
+  // Filtering inactive bundles
+  const mixed = [
+    { ...bundles[0], active: false },
+    { ...bundles[1], active: true },
+  ];
+  assert.equal(getEffectiveBundles(mixed, false).length, 1);
+  assert.equal(getEffectiveBundles(mixed, true).length, 2);
+});
+
+

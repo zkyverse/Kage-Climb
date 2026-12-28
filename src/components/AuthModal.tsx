@@ -9,6 +9,8 @@ import {
   registerWithNinjaId,
   sendPasswordReset,
 } from '../services/authService';
+import { HelpCircle } from 'lucide-react';
+import { SupportModal } from './SupportModal';
 import { TitleCrestBadge } from './TitleCrestBadge';
 
 interface AuthModalProps {
@@ -35,6 +37,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [supportOpen, setSupportOpen] = useState(false);
 
   useEffect(() => {
     setNewUsername(profile?.username || '');
@@ -199,7 +202,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <input
                   id="edit-username-input"
                   type="text"
-                  maxLength={16}
+                  maxLength={profile.isGameMaster ? 20 : 16}
                   value={newUsername}
                   onChange={(e) => {
                     setNewUsername(e.target.value);
@@ -226,9 +229,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <button
               type="button"
+              onClick={() => setSupportOpen(true)}
+              className="pixel-btn font-pixel mt-1 flex w-full cursor-pointer items-center justify-center gap-2 bg-[#2e1e47] py-2.5 text-[10px] text-[#ffe066]"
+            >
+              <HelpCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>BANTUAN &amp; DUKUNGAN</span>
+            </button>
+
+            <button
+              type="button"
               disabled={busy}
               onClick={handleLogout}
-              className="pixel-btn font-pixel mt-1 w-full cursor-pointer bg-[#b91c1c] py-3 text-xs text-white"
+              className="pixel-btn font-pixel w-full cursor-pointer bg-[#b91c1c] py-3 text-xs text-white"
             >
               KELUAR AKUN
             </button>
@@ -420,6 +432,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </>
         )}
       </div>
+      <SupportModal open={supportOpen} onClose={() => setSupportOpen(false)} />
     </div>
   );
 };

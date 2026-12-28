@@ -90,8 +90,168 @@ body,
   );
 }
 
+@keyframes levelShimmerSweep {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  100% {
+    transform: translateX(260%) skewX(-22deg);
+  }
+}
+
+.level-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 249, 219, 0.32) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes levelGrandPulse {
+  0%, 100% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 6px rgba(255, 212, 59, 0.65));
+  }
+  50% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 11px rgba(247, 131, 172, 0.85));
+  }
+}
+
+.level-grand-pulse {
+  animation: levelGrandPulse 2.8s ease-in-out infinite;
+}
+
+@keyframes levelTwinkle {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+.level-sparkle {
+  animation: levelTwinkle 2.1s ease-in-out infinite;
+}
+
+.level-sparkle-delay {
+  animation: levelTwinkle 2.1s ease-in-out 1.05s infinite;
+}
+
+@keyframes levelBronzeGleam {
+  0%, 100% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 2px rgba(212, 163, 115, 0.25));
+  }
+  50% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 5px rgba(230, 190, 138, 0.55));
+  }
+}
+
+.level-bronze-gleam {
+  animation: levelBronzeGleam 3.6s ease-in-out infinite;
+}
+
+.level-jade-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(150, 242, 215, 0.22) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 4.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.level-sapphire-flow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(165, 216, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 4.1s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes levelAmethystPulse {
+  0%, 100% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 3.5px rgba(151, 117, 250, 0.42));
+  }
+  50% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 7px rgba(116, 192, 252, 0.65));
+  }
+}
+
+.level-amethyst-pulse {
+  animation: levelAmethystPulse 3.2s ease-in-out infinite;
+}
+
+.level-amethyst-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 44%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(229, 219, 255, 0.3) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 3.7s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes bannerMarquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.banner-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  white-space: nowrap;
+  animation: bannerMarquee var(--marquee-duration, 14s) linear infinite;
+}
+
+.banner-marquee-wrap:hover .banner-marquee-track,
+.banner-marquee-wrap:active .banner-marquee-track {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pixel-btn {
     transition: none;
+  }
+  .level-shimmer::after,
+  .level-grand-pulse,
+  .level-sparkle,
+  .level-sparkle-delay,
+  .level-bronze-gleam,
+  .level-jade-sweep::after,
+  .level-sapphire-flow::after,
+  .level-amethyst-pulse,
+  .level-amethyst-sweep::after,
+  .banner-marquee-track {
+    animation: none;
   }
 }

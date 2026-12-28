@@ -8,16 +8,22 @@ import {
   signOut,
   updateProfile,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from '../firebase';
 import {
   SpecialTitleId,
   applyDuelTrophyDelta,
   computeInactivityDecay,
+  deriveUsernameSlug,
+  getTitleRank,
   isGameMasterAccount,
+  isValidNicknameForRole,
   isValidSpecialTitle,
+  normalizeNicknameForRole,
 } from '../game/ranks';
+import { getAccountLevelInfo } from '../game/levels';
 import { NinjaSkinId } from '../game/skins';
+import { syncCloudLevelEntry } from './gameCloudService';
 
 export interface PlayerProfile {
   uid: string;
@@ -26,6 +32,8 @@ export interface PlayerProfile {
   displayName: string;
   email: string;
   trophies: number;
+  accountExp?: number;
+  accountLevel?: number;
   isGameMaster: boolean;
   guildId?: string | null;
   coins: number;
@@ -237,6 +245,10 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
       : 0;
     const lastSeasonLabel =
       typeof existingPublic.lastSeasonLabel === 'string' ? existingPublic.lastSeasonLabel : null;
+    const rawAccountExp = Number.isFinite(Number(existingPublic.accountExp))
+      ? Math.max(0, Math.floor(Number(existingPublic.accountExp)))
+      : 0;
+    const accountLevel = getAccountLevelInfo(rawAccountExp).level;
 
     if (user.email) saveIdEmailAlias(usernameLower, user.email);
     return {
@@ -246,6 +258,8 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
       displayName: String(existingPublic.displayName || username),
       email: user.email || '',
       trophies: effectiveTrophies,
+      accountExp: rawAccountExp,
+      accountLevel,
       isGameMaster: effectiveGM,
       guildId: typeof existingPublic.guildId === 'string' ? existingPublic.guildId : null,
       coins,
@@ -539,13 +553,20 @@ export async function changeUsername(
     throw new Error('Silakan masuk terlebih dahulu.');
   }
 
-  const newUsername = normalizeNinjaId(rawNewId);
-  if (!isValidNinjaIdFormat(newUsername)) {
-    throw new Error('Username/ID Ninja harus 3-16 karakter (huruf, angka, atau _).');
+  const allowSpecial = Boolean(currentProfile.isGameMaster || isGameMasterAccount(currentProfile.email));
+  const newUsername = normalizeNicknameForRole(rawNewId, allowSpecial);
+  if (!isValidNicknameForRole(newUsername, allowSpecial)) {
+    throw new Error(
+      allowSpecial
+        ? 'Nickname GM harus 3-20 karakter (boleh huruf, angka, spasi, dan [ ] ( ) { } | - _ . * ! ? ~ +).'
+        : 'Username/ID Ninja harus 3-16 karakter (huruf, angka, atau _).'
+    );
   }
-  const newLower = newUsername.toLowerCase();
+  const newLower = allowSpecial
+    ? deriveUsernameSlug(newUsername, currentProfile.usernameLower || 'gm')
+    : newUsername.toLowerCase();
 
-  if (newUsername === currentProfile.username) {
+  if (newUsername === currentProfile.username && newLower === currentProfile.usernameLower) {
     return currentProfile;
   }
 
@@ -600,6 +621,18 @@ export async function changeUsername(
       updatedAt: serverTimestamp(),
     });
     try {
+      const oldNameRef = doc(db, 'usernames', currentProfile.usernameLower);
+      const oldSnap = await getDoc(oldNameRef);
+      if (oldSnap.exists() && oldSnap.data()?.uid === currentProfile.uid) {
+        batch.update(oldNameRef, {
+          username: newUsername,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+    try {
       await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, publicRef.path);
@@ -613,7 +646,7 @@ export async function changeUsername(
   }
 
   // Immediately propagate renamed nickname to online leaderboard docs & guild member entry
-  const safeName = newUsername.slice(0, 16);
+  const safeName = newUsername.slice(0, allowSpecial ? 20 : 16);
   const syncTargets = [
     doc(db, 'scores_classic', currentProfile.uid),
     doc(db, 'scores_rush', currentProfile.uid),
@@ -707,6 +740,66 @@ export async function updateProfileBio(uid: string, rawBio: string): Promise<str
     updatedAt: serverTimestamp(),
   });
   return bio;
+}
+
+export async function addAccountExp(
+  profile: PlayerProfile,
+  gainExp: number
+): Promise<{ accountExp: number; accountLevel: number; leveledUp: boolean; saved: boolean }> {
+  const safeGain = Math.max(0, Math.min(2000, Math.floor(gainExp || 0)));
+  const fallbackPrevExp = Math.max(0, Math.floor(profile.accountExp || 0));
+  const fallbackPrevLevel = getAccountLevelInfo(fallbackPrevExp).level;
+  if (safeGain <= 0) {
+    return {
+      accountExp: fallbackPrevExp,
+      accountLevel: fallbackPrevLevel,
+      leveledUp: false,
+      saved: true,
+    };
+  }
+
+  const profileRef = doc(db, 'users', profile.uid, 'public', 'profile');
+  try {
+    const result = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(profileRef);
+      const existingData = snap.exists() ? snap.data() : {};
+      const currentExp = Number.isFinite(Number(existingData.accountExp))
+        ? Math.max(0, Math.floor(Number(existingData.accountExp)))
+        : fallbackPrevExp;
+      const prevLevel = getAccountLevelInfo(currentExp).level;
+      const nextExp = Math.min(1_000_000_000, currentExp + safeGain);
+      const nextLevel = getAccountLevelInfo(nextExp).level;
+      if (snap.exists()) {
+        tx.update(profileRef, {
+          accountExp: nextExp,
+          accountLevel: nextLevel,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return { accountExp: nextExp, accountLevel: nextLevel, leveledUp: nextLevel > prevLevel };
+    });
+    const rankLabel = getTitleRank(
+      profile.trophies,
+      profile.isGameMaster,
+      profile.specialTitle
+    ).label;
+    void syncCloudLevelEntry({
+      uid: profile.uid,
+      playerName: profile.username,
+      accountExp: result.accountExp,
+      title: rankLabel,
+      isGameMaster: profile.isGameMaster,
+    });
+    return { ...result, saved: true };
+  } catch (err) {
+    console.warn('Gagal menyimpan EXP akun:', err);
+    return {
+      accountExp: fallbackPrevExp,
+      accountLevel: fallbackPrevLevel,
+      leveledUp: false,
+      saved: false,
+    };
+  }
 }
 
 export async function logoutAccount(): Promise<void> {

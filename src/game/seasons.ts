@@ -24,6 +24,7 @@ export interface SeasonReward {
   trophies: number;
   coins: number;
   crystals: number;
+  exp: number;
 }
 
 export interface SeasonArchiveWinner {
@@ -35,6 +36,7 @@ export interface SeasonArchiveWinner {
   trophiesAwarded: number;
   coinsAwarded: number;
   crystalsAwarded: number;
+  expAwarded?: number;
 }
 
 export interface SeasonArchiveDoc {
@@ -55,6 +57,7 @@ export interface SeasonClaimDoc {
   trophies: number;
   coins: number;
   crystals: number;
+  exp: number;
   claimed: boolean;
   createdAtMs: number;
 }
@@ -116,18 +119,18 @@ export function isSeasonResetDue(
 
 export function getSeasonRewardForRank(rank: number): SeasonReward {
   const r = Math.floor(rank);
-  if (r === 1) return { rank: 1, trophies: 45, coins: 80, crystals: 8 };
-  if (r === 2) return { rank: 2, trophies: 32, coins: 55, crystals: 6 };
-  if (r === 3) return { rank: 3, trophies: 24, coins: 40, crystals: 4 };
-  if (r === 4 || r === 5) return { rank: r, trophies: 16, coins: 25, crystals: 3 };
-  if (r >= 6 && r <= 10) return { rank: r, trophies: 10, coins: 15, crystals: 2 };
-  return { rank: r, trophies: 0, coins: 0, crystals: 0 };
+  if (r === 1) return { rank: 1, trophies: 45, coins: 80, crystals: 8, exp: 500 };
+  if (r === 2) return { rank: 2, trophies: 32, coins: 55, crystals: 6, exp: 400 };
+  if (r === 3) return { rank: 3, trophies: 24, coins: 40, crystals: 4, exp: 350 };
+  if (r === 4 || r === 5) return { rank: r, trophies: 16, coins: 25, crystals: 3, exp: 250 };
+  if (r >= 6 && r <= 10) return { rank: r, trophies: 10, coins: 15, crystals: 2, exp: 150 };
+  return { rank: r, trophies: 0, coins: 0, crystals: 0, exp: 0 };
 }
 
 export const SEASON_REWARD_SUMMARY_ROWS = [
-  { label: 'Juara #1', trophies: 45, coins: 80, crystals: 8 },
-  { label: 'Juara #2', trophies: 32, coins: 55, crystals: 6 },
-  { label: 'Juara #3', trophies: 24, coins: 40, crystals: 4 },
-  { label: 'Rank #4–5', trophies: 16, coins: 25, crystals: 3 },
-  { label: 'Rank #6–10', trophies: 10, coins: 15, crystals: 2 },
+  { label: 'Juara #1', trophies: 45, coins: 80, crystals: 8, exp: 500 },
+  { label: 'Juara #2', trophies: 32, coins: 55, crystals: 6, exp: 400 },
+  { label: 'Juara #3', trophies: 24, coins: 40, crystals: 4, exp: 350 },
+  { label: 'Rank #4–5', trophies: 16, coins: 25, crystals: 3, exp: 250 },
+  { label: 'Rank #6–10', trophies: 10, coins: 15, crystals: 2, exp: 150 },
 ];

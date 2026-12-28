@@ -6,7 +6,9 @@ import {
   Music,
   Palette,
   QrCode,
+  Shield,
   Sparkles,
+  Tag,
   Trash2,
   Trophy,
   X,
@@ -38,22 +40,31 @@ import {
   RARITY_META,
   SCARF_OPTIONS,
   SKIN_PRESETS,
+  ShopBundleDef,
   SkinAuraId,
   SkinCurrency,
   SkinFaceId,
   SkinHeadgearId,
+  SkinPriceOverride,
   SkinRarity,
   SkinScarfId,
+  getAllSkins,
   getCustomSkins,
+  getEffectiveBundles,
+  getNinjaSkin,
   registerCustomSkins,
+  resolveBundlePricing,
+  resolveSkinPricing,
 } from '../game/skins';
 import { drawNinjaSprite } from '../game/sprites';
-import { formatRupiah } from '../game/emotes';
+import { EMOTES, formatRupiah, getEmoteDef } from '../game/emotes';
 import {
   BanRecord,
+  CoGmRecord,
   QrisOrderDoc,
   RedeemCodeDoc,
   SpecialTitleRecord,
+  appointCoGmByNinjaId,
   approveQrisOrder,
   assignSpecialTitleByNinjaId,
   banPlayerByNinjaId,
@@ -63,10 +74,12 @@ import {
   executeWeeklySeasonReset,
   gmResetPlayerScoresByNinjaId,
   rejectQrisOrder,
+  revokeCoGm,
   revokeSpecialTitle,
   saveCustomSkin,
   subscribeAllQrisOrders,
   subscribeBans,
+  subscribeCoGms,
   subscribeRedeemCodes,
   subscribeSpecialTitles,
   toggleCustomSkinActive,
@@ -74,12 +87,14 @@ import {
   updateGlobalEvents,
 } from '../services/economyService';
 
-type GmTab = 'events' | 'skins' | 'qris' | 'season' | 'ban' | 'titles';
+type GmTab = 'events' | 'skins' | 'harga' | 'qris' | 'season' | 'ban' | 'titles' | 'cogm';
 
 interface GmPanelModalProps {
   open: boolean;
   eventsConfig: GlobalEventsConfig;
   customSkins: NinjaSkinDef[];
+  isCoGmOnly?: boolean;
+  actorUid?: string;
   onClose: () => void;
 }
 
@@ -174,6 +189,8 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   open,
   eventsConfig,
   customSkins,
+  isCoGmOnly = false,
+  actorUid = '',
   onClose,
 }) => {
   const [tab, setTab] = useState<GmTab>('events');
@@ -231,11 +248,12 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     };
   });
 
-  // Live GM subscriptions
+  // Live GM / Co-GM subscriptions
   const [qrisOrders, setQrisOrders] = useState<QrisOrderDoc[]>([]);
   const [redeemCodes, setRedeemCodes] = useState<RedeemCodeDoc[]>([]);
   const [bans, setBans] = useState<BanRecord[]>([]);
   const [titles, setTitles] = useState<SpecialTitleRecord[]>([]);
+  const [coGms, setCoGms] = useState<CoGmRecord[]>([]);
 
   // Form states
   const [newCode, setNewCode] = useState('KAGE2026');
@@ -248,22 +266,55 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
 
   const [banId, setBanId] = useState('');
   const [banReason, setBanReason] = useState('Melanggar aturan / cheat');
-  const [banHours, setBanHours] = useState<number>(0); // 0 = permanent
+  const [banHours, setBanHours] = useState<number>(isCoGmOnly ? 24 : 0); // Co-GM max 24h
   const [resetScoreId, setResetScoreId] = useState('');
 
   const [titleTargetId, setTitleTargetId] = useState('');
   const [titleType, setTitleType] = useState<SpecialTitleId>('vip');
 
+  const [coGmTargetId, setCoGmTargetId] = useState('');
+
+  // Dynamic Pricing & Bundles Editor state (Owner GM Utama Only)
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, SkinPriceOverride>>({});
+  const [bundlesDraft, setBundlesDraft] = useState<ShopBundleDef[]>([]);
+  const [bundleFormId, setBundleFormId] = useState<string>('');
+  const [bundleFormName, setBundleFormName] = useState<string>('');
+  const [bundleFormSkin, setBundleFormSkin] = useState<string>('iblis_merah');
+  const [bundleFormEmote, setBundleFormEmote] = useState<string>('taunt_laugh');
+  const [bundleFormOrig, setBundleFormOrig] = useState<number>(22000);
+  const [bundleFormFinal, setBundleFormFinal] = useState<number>(10000);
+  const [bundleFormBadge, setBundleFormBadge] = useState<string>('BEST DEAL');
+
+  useEffect(() => {
+    if (!open) return;
+    setPriceDrafts(eventsConfig.skinPricing ? { ...eventsConfig.skinPricing } : {});
+    setBundlesDraft(getEffectiveBundles(eventsConfig.shopBundles, true));
+  }, [open, eventsConfig.skinPricing, eventsConfig.shopBundles]);
+
+  useEffect(() => {
+    if (isCoGmOnly) {
+      setBanHours((prev) => (prev <= 0 || prev > 24 ? 24 : prev));
+      if (tab !== 'events' && tab !== 'qris' && tab !== 'ban') {
+        setTab('events');
+      }
+    }
+  }, [isCoGmOnly, tab]);
+
   useEffect(() => {
     if (!open) return;
     const unsubs = [
       subscribeAllQrisOrders(setQrisOrders),
-      subscribeRedeemCodes(setRedeemCodes),
       subscribeBans(setBans),
-      subscribeSpecialTitles(setTitles),
     ];
+    if (!isCoGmOnly) {
+      unsubs.push(
+        subscribeRedeemCodes(setRedeemCodes),
+        subscribeSpecialTitles(setTitles),
+        subscribeCoGms(setCoGms)
+      );
+    }
     return () => unsubs.forEach((u) => u());
-  }, [open]);
+  }, [open, isCoGmOnly]);
 
   if (!open) return null;
 
@@ -299,12 +350,15 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const handleToggleRaid = async (enable: boolean, manual = false) => {
     setBusy(true);
     try {
-      await updateGlobalEvents({
-        ...eventsConfig,
-        coinRainEnabled: enable,
-        coinRaidMultiplier: raidMult,
-        coinRainUntilMs: enable && !manual ? Date.now() + eventHours * 3600 * 1000 : null,
-      });
+      await updateGlobalEvents(
+        {
+          ...eventsConfig,
+          coinRainEnabled: enable,
+          coinRaidMultiplier: raidMult,
+          coinRainUntilMs: enable && !manual ? Date.now() + eventHours * 3600 * 1000 : null,
+        },
+        { asCoGm: isCoGmOnly }
+      );
       flash('ok', enable ? `Coin Raid ${raidMult}× diaktifkan!` : 'Coin Raid dimatikan.');
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal memperbarui event.');
@@ -316,11 +370,14 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const handleToggleSnow = async (enable: boolean) => {
     setBusy(true);
     try {
-      await updateGlobalEvents({
-        ...eventsConfig,
-        snowEnabled: enable,
-        snowUntilMs: null,
-      });
+      await updateGlobalEvents(
+        {
+          ...eventsConfig,
+          snowEnabled: enable,
+          snowUntilMs: null,
+        },
+        { asCoGm: isCoGmOnly }
+      );
       flash('ok', enable ? 'Salju Natal diaktifkan.' : 'Salju Natal dimatikan.');
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal memperbarui salju.');
@@ -332,11 +389,14 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const handleToggleSoul = async (enable: boolean, manual = false) => {
     setBusy(true);
     try {
-      await updateGlobalEvents({
-        ...eventsConfig,
-        soulEnabled: enable,
-        soulUntilMs: enable && !manual ? Date.now() + eventHours * 3600 * 1000 : null,
-      });
+      await updateGlobalEvents(
+        {
+          ...eventsConfig,
+          soulEnabled: enable,
+          soulUntilMs: enable && !manual ? Date.now() + eventHours * 3600 * 1000 : null,
+        },
+        { asCoGm: isCoGmOnly }
+      );
       flash('ok', enable ? 'Event Soul diaktifkan!' : 'Event Soul dimatikan.');
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal memperbarui Event Soul.');
@@ -348,18 +408,21 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const handleSaveSeasonalEvent = async (enable: boolean) => {
     setBusy(true);
     try {
-      await updateGlobalEvents({
-        ...eventsConfig,
-        seasonalEvent: enable
-          ? {
-              active: true,
-              theme: seasonalTheme,
-              title: seasonalTitle.trim() || SEASONAL_THEME_META[seasonalTheme].label,
-              tokenName: seasonalToken.trim() || SEASONAL_THEME_META[seasonalTheme].tokenDefault,
-              untilMs: null,
-            }
-          : null,
-      });
+      await updateGlobalEvents(
+        {
+          ...eventsConfig,
+          seasonalEvent: enable
+            ? {
+                active: true,
+                theme: seasonalTheme,
+                title: seasonalTitle.trim() || SEASONAL_THEME_META[seasonalTheme].label,
+                tokenName: seasonalToken.trim() || SEASONAL_THEME_META[seasonalTheme].tokenDefault,
+                untilMs: null,
+              }
+            : null,
+        },
+        { asCoGm: isCoGmOnly }
+      );
       flash('ok', enable ? `Event ${seasonalTitle} aktif!` : 'Event musiman dimatikan.');
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal menyimpan event musiman.');
@@ -371,12 +434,15 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const handleSaveBanner = async (clear = false) => {
     setBusy(true);
     try {
-      await updateGlobalEvents({
-        ...eventsConfig,
-        broadcastBanner: clear || !bannerText.trim()
-          ? null
-          : { text: bannerText.trim().slice(0, 140), untilMs: Date.now() + 24 * 3600 * 1000 },
-      });
+      await updateGlobalEvents(
+        {
+          ...eventsConfig,
+          broadcastBanner: clear || !bannerText.trim()
+            ? null
+            : { text: bannerText.trim().slice(0, 140), untilMs: Date.now() + 24 * 3600 * 1000 },
+        },
+        { asCoGm: isCoGmOnly }
+      );
       flash('ok', clear ? 'Banner siaran dihapus.' : 'Banner siaran aktif di lobi!');
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal menyimpan banner.');
@@ -400,10 +466,13 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
             untilMs: null,
           }
         : null;
-      await updateGlobalEvents({
-        ...eventsConfig,
-        guildMission: nextMission,
-      });
+      await updateGlobalEvents(
+        {
+          ...eventsConfig,
+          guildMission: nextMission,
+        },
+        { asCoGm: isCoGmOnly }
+      );
       flash(
         'ok',
         enable
@@ -444,19 +513,34 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     }
   };
 
-  const tabs: Array<{ id: GmTab; label: string; icon: React.ReactNode; badge?: number }> = [
+  const allTabs: Array<{
+    id: GmTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    ownerOnly?: boolean;
+  }> = [
     { id: 'events', label: 'Event', icon: <Zap className="h-3.5 w-3.5" /> },
-    { id: 'skins', label: 'Studio', icon: <Palette className="h-3.5 w-3.5" /> },
+    { id: 'skins', label: 'Studio', icon: <Palette className="h-3.5 w-3.5" />, ownerOnly: true },
+    { id: 'harga', label: 'Harga', icon: <Tag className="h-3.5 w-3.5" />, ownerOnly: true },
     {
       id: 'qris',
       label: 'QRIS',
       icon: <QrCode className="h-3.5 w-3.5" />,
       badge: pendingQrisCount > 0 ? pendingQrisCount : undefined,
     },
-    { id: 'season', label: 'Musim', icon: <Trophy className="h-3.5 w-3.5" /> },
+    { id: 'season', label: 'Musim', icon: <Trophy className="h-3.5 w-3.5" />, ownerOnly: true },
     { id: 'ban', label: 'Ban', icon: <Ban className="h-3.5 w-3.5" /> },
-    { id: 'titles', label: 'Gelar', icon: <Crown className="h-3.5 w-3.5" /> },
+    { id: 'titles', label: 'Gelar', icon: <Crown className="h-3.5 w-3.5" />, ownerOnly: true },
+    {
+      id: 'cogm',
+      label: 'Executive',
+      icon: <Shield className="h-3.5 w-3.5" />,
+      badge: coGms.length > 0 ? coGms.length : undefined,
+      ownerOnly: true,
+    },
   ];
+  const tabs = isCoGmOnly ? allTabs.filter((t) => !t.ownerOnly) : allTabs;
 
   return (
     <div
@@ -464,29 +548,51 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border-2 border-[#ffd43b]/75 bg-[#160b24] shadow-[0_0_45px_rgba(255,212,59,0.22)]"
+        className={`flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border-2 bg-[#160b24] ${
+          isCoGmOnly
+            ? 'border-[#74c0fc]/75 shadow-[0_0_45px_rgba(77,171,247,0.22)]'
+            : 'border-[#ffd43b]/75 shadow-[0_0_45px_rgba(255,212,59,0.22)]'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[#ffd43b]/30 bg-gradient-to-r from-[#2e1435] to-[#1d0f31] px-4 py-3">
+        <div
+          className={`flex shrink-0 items-center justify-between border-b px-4 py-3 ${
+            isCoGmOnly
+              ? 'border-[#74c0fc]/30 bg-gradient-to-r from-[#132946] to-[#191233]'
+              : 'border-[#ffd43b]/30 bg-gradient-to-r from-[#2e1435] to-[#1d0f31]'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <Crown className="h-4 w-4 text-[#ffd43b]" />
-            <span className="font-pixel text-[10px] tracking-wider text-[#fff3bf]">
-              PANEL GAME MASTER
+            {isCoGmOnly ? (
+              <Shield className="h-4 w-4 text-[#74c0fc]" />
+            ) : (
+              <Crown className="h-4 w-4 text-[#ffd43b]" />
+            )}
+            <span
+              className={`font-pixel text-[10px] tracking-wider ${
+                isCoGmOnly ? 'text-[#d0ebff]' : 'text-[#fff3bf]'
+              }`}
+            >
+              {isCoGmOnly ? 'PANEL EXECUTIVE' : 'PANEL GAME MASTER'}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="rounded-lg bg-white/10 p-1 text-white/80 hover:bg-white/20"
-            aria-label="Tutup Panel GM"
+            aria-label={isCoGmOnly ? 'Tutup Panel Executive' : 'Tutup Panel GM'}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="grid shrink-0 grid-cols-6 gap-1 border-b border-white/10 bg-[#120820] p-1.5">
+        <div
+          className={`grid shrink-0 gap-1 border-b border-white/10 bg-[#120820] p-1.5 ${
+            isCoGmOnly ? 'grid-cols-3' : 'grid-cols-4 sm:grid-cols-8'
+          }`}
+        >
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -494,7 +600,9 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
               onClick={() => setTab(t.id)}
               className={`relative flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[9px] font-bold transition ${
                 tab === t.id
-                  ? 'bg-[#ffd43b]/20 text-[#ffd43b] ring-1 ring-[#ffd43b]/60'
+                  ? isCoGmOnly
+                    ? 'bg-[#339af0]/20 text-[#a5d8ff] ring-1 ring-[#74c0fc]/60'
+                    : 'bg-[#ffd43b]/20 text-[#ffd43b] ring-1 ring-[#ffd43b]/60'
                   : 'text-[#b8a5cc] hover:bg-white/5 hover:text-white'
               }`}
             >
@@ -820,70 +928,145 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                 </div>
               </div>
 
-              {/* GM Global BGM Track Selector */}
-              <div className="rounded-xl border border-indigo-400/35 bg-[#1b1436] p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Music className="h-3.5 w-3.5 text-indigo-300" />
-                    <span className="font-pixel text-[9px] text-indigo-200">
-                      MUSIK LATAR GLOBAL (BGM)
-                    </span>
+              {/* GM Global BGM Track Selector & Leaderboard Visibility (Owner GM Utama Only) */}
+              {!isCoGmOnly ? (
+                <>
+                <div className="rounded-xl border border-indigo-400/35 bg-[#1b1436] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Music className="h-3.5 w-3.5 text-indigo-300" />
+                      <span className="font-pixel text-[9px] text-indigo-200">
+                        MUSIK LATAR GLOBAL (BGM)
+                      </span>
+                    </div>
                   </div>
-                </div>
-                <p className="text-[10px] text-[#cbb6e2]">
-                  Pilih lagu yang diputar untuk semua pemain di lobi &amp; permainan.
-                </p>
-                <div className="grid grid-cols-1 gap-1.5">
-                  {BGM_TRACKS.map((track) => {
-                    const active = (eventsConfig.activeBgmId || 'default') === track.id;
-                    return (
-                      <button
-                        key={track.id}
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          try {
-                            await updateGlobalEvents({
-                              ...eventsConfig,
-                              activeBgmId: track.id,
-                            });
-                            flash('ok', `Musik aktif diganti ke: ${track.label}`);
-                          } catch (e) {
-                            flash(
-                              'err',
-                              e instanceof Error ? e.message : 'Gagal mengganti musik.'
-                            );
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
-                          active
-                            ? 'border-[#ffd43b] bg-[#ffd43b]/15 text-[#fff3bf]'
-                            : 'border-white/15 bg-[#120820] text-[#d6c2ea] hover:border-indigo-300/60'
-                        }`}
-                      >
-                        <div className="min-w-0 pr-2">
-                          <div className="truncate text-xs font-bold">{track.label}</div>
-                          <div className="truncate text-[10px] text-[#b8a5cc]">
-                            {track.subtitle}
-                          </div>
-                        </div>
-                        <span
-                          className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                  <p className="text-[10px] text-[#cbb6e2]">
+                    Pilih lagu yang diputar untuk semua pemain di lobi &amp; permainan.
+                  </p>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {BGM_TRACKS.map((track) => {
+                      const active = (eventsConfig.activeBgmId || 'default') === track.id;
+                      return (
+                        <button
+                          key={track.id}
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              await updateGlobalEvents({
+                                ...eventsConfig,
+                                activeBgmId: track.id,
+                              });
+                              flash('ok', `Musik aktif diganti ke: ${track.label}`);
+                            } catch (e) {
+                              flash(
+                                'err',
+                                e instanceof Error ? e.message : 'Gagal mengganti musik.'
+                              );
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
                             active
-                              ? 'bg-[#ffd43b] text-[#1a0b24]'
-                              : 'bg-white/10 text-[#cbb6e2]'
+                              ? 'border-[#ffd43b] bg-[#ffd43b]/15 text-[#fff3bf]'
+                              : 'border-white/15 bg-[#120820] text-[#d6c2ea] hover:border-indigo-300/60'
                           }`}
                         >
-                          {active ? 'DIPUTAR' : 'PILIH'}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          <div className="min-w-0 pr-2">
+                            <div className="truncate text-xs font-bold">{track.label}</div>
+                            <div className="truncate text-[10px] text-[#b8a5cc]">
+                              {track.subtitle}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                              active
+                                ? 'bg-[#ffd43b] text-[#1a0b24]'
+                                : 'bg-white/10 text-[#cbb6e2]'
+                            }`}
+                          >
+                            {active ? 'DIPUTAR' : 'PILIH'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+                <div className="rounded-xl border border-[#ffd43b]/35 bg-[#22142e] p-3 space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <Trophy className="h-3.5 w-3.5 text-[#ffd43b]" />
+                    <span className="font-pixel text-[9px] text-[#fff3bf]">
+                      TAMPILAN PAPAN SKOR GM
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-[#cbb6e2]">
+                    Atur apakah akun Game Master ditampilkan atau disembunyikan pada masing-masing papan skor (skor asli tetap aman tersimpan).
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { key: 'gmHideClassic', label: 'Bayangan' },
+                        { key: 'gmHideRush', label: 'Kilat Puncak' },
+                        { key: 'gmHideLevel', label: 'Level' },
+                      ] as const
+                    ).map((item) => {
+                      const isShown = !eventsConfig[item.key];
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              await updateGlobalEvents({
+                                ...eventsConfig,
+                                [item.key]: isShown,
+                              });
+                              flash(
+                                'ok',
+                                `Akun GM di papan ${item.label}: ${isShown ? 'OFF (Disembunyikan)' : 'ON (Ditampilkan)'}`
+                              );
+                            } catch (e) {
+                              flash(
+                                'err',
+                                e instanceof Error
+                                  ? e.message
+                                  : 'Gagal mengubah tampilan papan skor GM.'
+                              );
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className={`flex cursor-pointer flex-col items-center gap-1 rounded-lg border px-2 py-2 text-center transition ${
+                            isShown
+                              ? 'border-emerald-400/60 bg-emerald-950/40 text-emerald-200'
+                              : 'border-white/15 bg-[#120820] text-[#b8a5cc]'
+                          }`}
+                        >
+                          <span className="text-[10px] font-bold leading-tight">{item.label}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[8px] font-bold ${
+                              isShown
+                                ? 'bg-emerald-400 text-[#0c2419]'
+                                : 'bg-white/10 text-[#d6c2ea]'
+                            }`}
+                          >
+                            {isShown ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                </>
+              ) : (
+                <div className="rounded-xl border border-indigo-400/20 bg-[#18122b] px-3 py-2 text-[10px] text-[#b8a5cc]">
+                  🔒 Pengaturan musik latar global (BGM) &amp; tampilan papan skor GM khusus untuk Game Master Utama.
+                </div>
+              )}
             </>
           )}
 
@@ -1128,9 +1311,385 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: QRIS ORDERS APPROVAL */}
+          {/* TAB 2B: DYNAMIC PRICING, DISCOUNTS & BUNDLES (Owner GM Utama Only) */}
+          {tab === 'harga' && !isCoGmOnly && (() => {
+            const editableSkins = getAllSkins(true, false).filter(
+              (s) => !s.gmOnly && !s.unlockLevel && s.id !== 'default'
+            );
+            const saveAllPricing = async (nextPricing: Record<string, SkinPriceOverride> | null) => {
+              setBusy(true);
+              try {
+                await updateGlobalEvents({
+                  ...eventsConfig,
+                  skinPricing: nextPricing,
+                });
+                flash('ok', nextPricing ? 'Harga & diskon skin disimpan!' : 'Harga direset ke bawaan.');
+              } catch (e) {
+                flash('err', e instanceof Error ? e.message : 'Gagal menyimpan harga.');
+              } finally {
+                setBusy(false);
+              }
+            };
+            const saveAllBundles = async (nextBundles: ShopBundleDef[]) => {
+              setBusy(true);
+              try {
+                await updateGlobalEvents({
+                  ...eventsConfig,
+                  shopBundles: nextBundles,
+                });
+                setBundlesDraft(nextBundles);
+                flash('ok', 'Daftar paket bundel disimpan!');
+              } catch (e) {
+                flash('err', e instanceof Error ? e.message : 'Gagal menyimpan bundel.');
+              } finally {
+                setBusy(false);
+              }
+            };
+            const updateDraftField = (skinId: string, patch: Partial<SkinPriceOverride>) => {
+              setPriceDrafts((prev) => ({
+                ...prev,
+                [skinId]: { ...(prev[skinId] || {}), ...patch },
+              }));
+            };
+            return (
+              <div className="space-y-4">
+                {/* Section A: Bundle Manager */}
+                <div className="rounded-xl border border-[#ffd43b]/40 bg-[#241335] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-pixel text-[9px] text-[#ffd43b]">
+                      PAKET BUNDEL (SKIN + EMOTE)
+                    </span>
+                    <span className="text-[10px] text-[#cbb6e2]">{bundlesDraft.length} paket</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    <input
+                      value={bundleFormName}
+                      onChange={(e) => setBundleFormName(e.target.value)}
+                      placeholder="Nama Bundel (cth: Iblis + Ngejek)"
+                      className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
+                    />
+                    <input
+                      value={bundleFormBadge}
+                      onChange={(e) => setBundleFormBadge(e.target.value)}
+                      placeholder="Label Promo (cth: BEST DEAL)"
+                      maxLength={16}
+                      className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
+                    />
+                    <select
+                      value={bundleFormSkin}
+                      onChange={(e) => setBundleFormSkin(e.target.value)}
+                      className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
+                    >
+                      {editableSkins.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          Skin: {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={bundleFormEmote}
+                      onChange={(e) => setBundleFormEmote(e.target.value)}
+                      className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
+                    >
+                      {EMOTES.filter((e) => e.id !== 'wave').map((e) => (
+                        <option key={e.id} value={e.id}>
+                          Emote: {e.icon} {e.name}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="space-y-0.5 text-[10px]">
+                      <span className="text-[#ff8787]">Harga Asli (Rp, dicoret)</span>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={1000}
+                        value={bundleFormOrig}
+                        onChange={(e) => setBundleFormOrig(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                      />
+                    </label>
+                    <label className="space-y-0.5 text-[10px]">
+                      <span className="text-[#63e6be]">Harga Promo (Rp)</span>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={500}
+                        value={bundleFormFinal}
+                        onChange={(e) => setBundleFormFinal(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const skin = getNinjaSkin(bundleFormSkin);
+                        const emote = getEmoteDef(bundleFormEmote);
+                        const id = bundleFormId || `bundle_${Date.now()}`;
+                        const nextItem: ShopBundleDef = {
+                          id,
+                          name: bundleFormName.trim() || `Bundel ${skin.name} + ${emote.shortLabel}`,
+                          skinId: bundleFormSkin,
+                          emoteId: bundleFormEmote,
+                          currency: 'idr',
+                          originalPrice: Math.max(bundleFormFinal, bundleFormOrig),
+                          finalPrice: Math.max(1000, bundleFormFinal),
+                          badge: bundleFormBadge.trim() || 'HEMAT',
+                          description: `Skin ${skin.name} + Emote ${emote.name}`,
+                          active: true,
+                        };
+                        const exists = bundlesDraft.some((b) => b.id === id);
+                        const updated = exists
+                          ? bundlesDraft.map((b) => (b.id === id ? nextItem : b))
+                          : [nextItem, ...bundlesDraft];
+                        void saveAllBundles(updated);
+                        setBundleFormId('');
+                        setBundleFormName('');
+                      }}
+                      className="flex-1 rounded-lg bg-[#ffd43b] py-1.5 font-pixel text-[8px] text-[#1a0b24]"
+                    >
+                      {bundleFormId ? 'UPDATE BUNDEL' : '+ TAMBAH BUNDEL'}
+                    </button>
+                    {bundleFormId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBundleFormId('');
+                          setBundleFormName('');
+                        }}
+                        className="rounded-lg border border-white/20 px-3 py-1.5 text-[10px] font-bold"
+                      >
+                        Batal
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Active bundle list */}
+                  <div className="space-y-1.5 pt-1">
+                    {bundlesDraft.map((b) => {
+                      const pr = resolveBundlePricing(b);
+                      return (
+                        <div
+                          key={b.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#140b24] px-2.5 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[11px] font-bold text-[#fff3bf]">
+                              {b.name}{' '}
+                              {pr.hasDiscount && (
+                                <span className="ml-1 rounded bg-red-600 px-1 text-[8px] text-white">
+                                  -{pr.discountPercent}%
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[#cbb6e2]">
+                              <span className="line-through text-[#ff8787]">
+                                {formatRupiah(pr.originalPrice)}
+                              </span>{' '}
+                              → <span className="text-[#63e6be]">{formatRupiah(pr.finalPrice)}</span> ·{' '}
+                              {b.active !== false ? 'Aktif' : 'Nonaktif'}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBundleFormId(b.id);
+                              setBundleFormName(b.name);
+                              setBundleFormSkin(b.skinId);
+                              setBundleFormEmote(b.emoteId);
+                              setBundleFormOrig(b.originalPrice);
+                              setBundleFormFinal(b.finalPrice);
+                              setBundleFormBadge(b.badge || '');
+                            }}
+                            className="rounded border border-white/20 px-2 py-1 text-[9px] font-bold"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void saveAllBundles(
+                                bundlesDraft.map((x) =>
+                                  x.id === b.id ? { ...x, active: x.active === false } : x
+                                )
+                              )
+                            }
+                            className="rounded border border-white/20 px-2 py-1 text-[9px] font-bold"
+                          >
+                            {b.active !== false ? 'Hide' : 'Show'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void saveAllBundles(bundlesDraft.filter((x) => x.id !== b.id))
+                            }
+                            className="rounded bg-red-950/70 p-1 text-red-300"
+                            aria-label="Hapus bundel"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Section B: Skin Pricing & Discounts */}
+                <div className="rounded-xl border border-emerald-400/30 bg-[#181633] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-pixel text-[9px] text-emerald-300">
+                      HARGA &amp; DISKON SKIN
+                    </span>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void saveAllPricing(priceDrafts)}
+                        className="rounded-lg bg-emerald-500 px-3 py-1 text-[10px] font-bold text-[#092017]"
+                      >
+                        Simpan Semua
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setPriceDrafts({});
+                          void saveAllPricing(null);
+                        }}
+                        className="rounded-lg border border-white/20 px-2.5 py-1 text-[10px] font-bold text-[#d6c2ea]"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-[#b8a5cc]">
+                    Ubah harga, mata uang, atau aktifkan diskon persen langsung tanpa edit kode.
+                    Harga dicoret otomatis tampil di toko bila Diskon ON &amp; lebih murah dari harga asli.
+                  </p>
+                  <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                    {editableSkins.map((skin) => {
+                      const ov = priceDrafts[skin.id] || {};
+                      const resolved = resolveSkinPricing(skin, priceDrafts);
+                      const discEnabled =
+                        ov.discountEnabled !== undefined
+                          ? ov.discountEnabled
+                          : typeof skin.defaultDiscountPrice === 'number' && skin.defaultDiscountPrice > 0;
+                      const discVal =
+                        ov.discountPrice !== undefined && ov.discountPrice !== null
+                          ? ov.discountPrice
+                          : skin.defaultDiscountPrice ?? '';
+                      return (
+                        <div
+                          key={skin.id}
+                          className="rounded-lg border border-white/10 bg-[#120820] p-2 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-[#fff3bf]">
+                              {skin.name}
+                              {resolved.hasDiscount && (
+                                <span className="ml-1.5 rounded bg-red-600 px-1 py-0.5 text-[8px] text-white">
+                                  -{resolved.discountPercent}%
+                                </span>
+                              )}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateDraftField(skin.id, { discountEnabled: !discEnabled })
+                                }
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                  discEnabled
+                                    ? 'bg-red-600 text-white'
+                                    : 'bg-white/10 text-[#b8a5cc]'
+                                }`}
+                              >
+                                {discEnabled ? 'DISKON ON' : 'DISKON OFF'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateDraftField(skin.id, { active: !resolved.active })
+                                }
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                  resolved.active
+                                    ? 'bg-emerald-700/70 text-emerald-100'
+                                    : 'bg-white/10 text-[#ff8787]'
+                                }`}
+                              >
+                                {resolved.active ? 'TAMPIL' : 'HIDE'}
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                            <select
+                              value={resolved.currency}
+                              onChange={(e) =>
+                                updateDraftField(skin.id, {
+                                  currency: e.target.value as SkinCurrency,
+                                })
+                              }
+                              className="rounded border border-white/15 bg-[#1b102d] px-1.5 py-1"
+                            >
+                              {(['coins', 'crystals', 'souls', 'snowflakes', 'event_tokens', 'idr'] as SkinCurrency[]).map(
+                                (c) => (
+                                  <option key={c} value={c}>
+                                    {CURRENCY_LABELS[c]}
+                                  </option>
+                                )
+                              )}
+                            </select>
+                            <input
+                              type="number"
+                              min={0}
+                              value={resolved.originalPrice}
+                              onChange={(e) =>
+                                updateDraftField(skin.id, {
+                                  price: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              title="Harga asli"
+                              placeholder="Asli"
+                              className="rounded border border-white/15 bg-[#1b102d] px-1.5 py-1"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={discVal}
+                              onChange={(e) =>
+                                updateDraftField(skin.id, {
+                                  discountPrice: e.target.value
+                                    ? Math.max(0, Number(e.target.value) || 0)
+                                    : null,
+                                  discountEnabled: Boolean(e.target.value && Number(e.target.value) > 0),
+                                })
+                              }
+                              title="Harga setelah diskon"
+                              placeholder="Promo"
+                              className="rounded border border-white/15 bg-[#1b102d] px-1.5 py-1 text-[#63e6be]"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* TAB 3: QRIS ORDERS APPROVAL (Co-GM Read-Only) */}
           {tab === 'qris' && (
             <div className="space-y-2">
+              {isCoGmOnly && (
+                <div className="rounded-lg border border-sky-400/35 bg-sky-950/35 px-3 py-2 text-[10px] text-sky-200">
+                  👁 Mode Executive: Kamu hanya bisa memantau antrean QRIS. Persetujuan akhir khusus GM Utama.
+                </div>
+              )}
               {qrisOrders.length === 0 ? (
                 <p className="py-8 text-center text-[#b8a5cc]">
                   Belum ada permintaan pembayaran QRIS.
@@ -1138,18 +1697,26 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
               ) : (
                 qrisOrders.map((o) => {
                   const typeLabel =
-                    o.itemType === 'skin'
-                      ? 'SKIN'
-                      : o.itemType === 'nick_style'
-                        ? 'GAYA NICK'
-                        : 'EMOTE';
+                    o.itemType === 'bundle'
+                      ? 'BUNDEL'
+                      : o.itemType === 'skin'
+                        ? 'SKIN'
+                        : o.itemType === 'nick_style'
+                          ? 'GAYA NICK'
+                          : 'EMOTE';
                   const typeBadgeCls =
-                    o.itemType === 'skin'
-                      ? 'bg-[#ffd43b]/20 text-[#ffd43b]'
-                      : o.itemType === 'nick_style'
-                        ? 'bg-pink-400/20 text-pink-200'
-                        : 'bg-purple-400/20 text-purple-200';
+                    o.itemType === 'bundle'
+                      ? 'bg-emerald-400/20 text-emerald-300'
+                      : o.itemType === 'skin'
+                        ? 'bg-[#ffd43b]/20 text-[#ffd43b]'
+                        : o.itemType === 'nick_style'
+                          ? 'bg-pink-400/20 text-pink-200'
+                          : 'bg-purple-400/20 text-purple-200';
                   const displayItemName = o.itemName || o.emoteName || o.itemId;
+                  const targetLabel =
+                    o.isGift && o.recipientUsername
+                      ? `🎁 GIFT dari ${o.username} → ${o.recipientUsername}`
+                      : o.username;
                   return (
                     <div
                       key={o.id}
@@ -1168,7 +1735,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                               {typeLabel}
                             </span>
                             <span className="font-bold text-[#fff9db]">
-                              {o.username} — {displayItemName}
+                              {targetLabel} — {displayItemName}
                             </span>
                           </div>
                           <div className="mt-0.5 text-[11px] text-[#63e6be]">
@@ -1187,16 +1754,17 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                           {o.status}
                         </span>
                       </div>
-                      {o.status === 'pending' && (
+                      {o.status === 'pending' && !isCoGmOnly && (
                         <div className="mt-2 flex gap-2">
                           <button
                             onClick={async () => {
                               setBusy(true);
                               try {
                                 await approveQrisOrder(o);
+                                const dest = o.isGift && o.recipientUsername ? o.recipientUsername : o.username;
                                 flash(
                                   'ok',
-                                  `${typeLabel} ${displayItemName} dibuka untuk ${o.username}!`
+                                  `${typeLabel} ${displayItemName} dibuka untuk ${dest}!`
                                 );
                               } catch (e) {
                                 flash(
@@ -1250,7 +1818,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     <div key={r.label} className="flex justify-between text-[#e5dbff]">
                       <span>{r.label}</span>
                       <span className="text-[#ffd43b]">
-                        +{r.trophies} Trofi · +{r.coins} Koin · +{r.crystals} Crystal
+                        +{r.trophies} Trofi · +{r.coins} Koin · +{r.crystals} Crystal · +{r.exp} EXP
                       </span>
                     </div>
                   ))}
@@ -1386,7 +1954,9 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
           {tab === 'ban' && (
             <div className="space-y-3">
               <div className="rounded-xl border border-red-400/35 bg-red-950/25 p-3 space-y-2">
-                <span className="font-pixel text-[9px] text-red-300">BLOKIR / BAN PEMAIN</span>
+                <span className="font-pixel text-[9px] text-red-300">
+                  {isCoGmOnly ? 'BAN SEMENTARA (MAKS 24 JAM)' : 'BLOKIR / BAN PEMAIN'}
+                </span>
                 <input
                   value={banId}
                   onChange={(e) => setBanId(e.target.value)}
@@ -1404,10 +1974,23 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                   onChange={(e) => setBanHours(Number(e.target.value))}
                   className="w-full rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-xs"
                 >
-                  <option value={0}>Permanen</option>
-                  <option value={24}>24 Jam</option>
-                  <option value={72}>3 Hari</option>
-                  <option value={168}>7 Hari</option>
+                  {isCoGmOnly ? (
+                    <>
+                      <option value={1}>1 Jam</option>
+                      <option value={6}>6 Jam</option>
+                      <option value={12}>12 Jam</option>
+                      <option value={24}>24 Jam (Maks)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value={0}>Permanen</option>
+                      <option value={1}>1 Jam</option>
+                      <option value={6}>6 Jam</option>
+                      <option value={24}>24 Jam</option>
+                      <option value={72}>3 Hari</option>
+                      <option value={168}>7 Hari</option>
+                    </>
+                  )}
                 </select>
                 <button
                   disabled={busy}
@@ -1417,7 +2000,8 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                       const rec = await banPlayerByNinjaId(
                         banId,
                         banReason,
-                        banHours > 0 ? banHours * 3600 * 1000 : null
+                        banHours > 0 ? banHours * 3600 * 1000 : null,
+                        { asCoGm: isCoGmOnly, actorUid }
                       );
                       flash('ok', `${rec.username} diblokir.`);
                       setBanId('');
@@ -1429,65 +2013,72 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                   }}
                   className="w-full rounded-lg bg-red-600 py-1.5 font-bold text-white"
                 >
-                  Ban Pemain
+                  {isCoGmOnly ? 'Ban Sementara' : 'Ban Pemain'}
                 </button>
               </div>
 
-              <div className="rounded-xl border border-amber-400/30 bg-[#221138] p-3 space-y-2">
-                <span className="font-pixel text-[9px] text-amber-300">
-                  RESET SKOR PEMAIN (CHEATER)
-                </span>
-                <div className="flex gap-2">
-                  <input
-                    value={resetScoreId}
-                    onChange={(e) => setResetScoreId(e.target.value)}
-                    placeholder="ID Ninja"
-                    className="flex-1 rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-xs"
-                  />
-                  <button
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const u = await gmResetPlayerScoresByNinjaId(resetScoreId);
-                        flash('ok', `Skor Klasik & Kilat ${u} telah dihapus.`);
-                        setResetScoreId('');
-                      } catch (e) {
-                        flash('err', e instanceof Error ? e.message : 'Gagal reset skor.');
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                    className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-[#1a0b24]"
-                  >
-                    Hapus Skor
-                  </button>
+              {!isCoGmOnly && (
+                <div className="rounded-xl border border-amber-400/30 bg-[#221138] p-3 space-y-2">
+                  <span className="font-pixel text-[9px] text-amber-300">
+                    RESET SKOR PEMAIN (CHEATER)
+                  </span>
+                  <div className="flex gap-2">
+                    <input
+                      value={resetScoreId}
+                      onChange={(e) => setResetScoreId(e.target.value)}
+                      placeholder="ID Ninja"
+                      className="flex-1 rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-xs"
+                    />
+                    <button
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const u = await gmResetPlayerScoresByNinjaId(resetScoreId);
+                          flash('ok', `Skor Klasik & Kilat ${u} telah dihapus.`);
+                          setResetScoreId('');
+                        } catch (e) {
+                          flash('err', e instanceof Error ? e.message : 'Gagal reset skor.');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-[#1a0b24]"
+                    >
+                      Hapus Skor
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {bans.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="font-pixel text-[9px] text-[#cbb6e2]">DAFTAR BAN</div>
-                  {bans.map((b) => (
-                    <div
-                      key={b.uid}
-                      className="flex items-center justify-between rounded-lg border border-red-400/25 bg-[#221138] px-3 py-2"
-                    >
-                      <div>
-                        <div className="font-bold text-red-200">{b.username}</div>
-                        <div className="text-[10px] text-[#b8a5cc]">
-                          {b.reason} ·{' '}
-                          {b.untilMs ? formatRemainingDuration(b.untilMs - Date.now()) : 'Permanen'}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => void unbanPlayer(b.uid)}
-                        className="rounded-md bg-emerald-600/80 px-2.5 py-1 text-[10px] font-bold text-white"
+                  {bans.map((b) => {
+                    const isPerm = b.untilMs === null;
+                    return (
+                      <div
+                        key={b.uid}
+                        className="flex items-center justify-between rounded-lg border border-red-400/25 bg-[#221138] px-3 py-2"
                       >
-                        Buka Ban
-                      </button>
-                    </div>
-                  ))}
+                        <div>
+                          <div className="font-bold text-red-200">{b.username}</div>
+                          <div className="text-[10px] text-[#b8a5cc]">
+                            {b.reason} ·{' '}
+                            {b.untilMs ? formatRemainingDuration(b.untilMs - Date.now()) : 'Permanen'}
+                          </div>
+                        </div>
+                        {(!isCoGmOnly || !isPerm) && (
+                          <button
+                            onClick={() => void unbanPlayer(b.uid)}
+                            className="rounded-md bg-emerald-600/80 px-2.5 py-1 text-[10px] font-bold text-white"
+                          >
+                            Buka Ban
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1562,6 +2153,102 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     </button>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: EXECUTIVE STAFF MANAGEMENT (Owner GM Utama Only) */}
+          {tab === 'cogm' && !isCoGmOnly && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-[#74c0fc]/35 bg-[#13223b] p-3 space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <Shield className="h-4 w-4 text-[#74c0fc]" />
+                  <span className="font-pixel text-[9px] text-[#d0ebff]">
+                    ANGKAT / KELOLA EXECUTIVE
+                  </span>
+                </div>
+                <p className="text-[10px] leading-relaxed text-[#c5dcf7]">
+                  Executive dapat mengatur event rutin (Coin Raid, Salju, Soul, Musiman, Misi Guild),
+                  banner siaran lobi, memantau antrean QRIS (lihat saja), dan ban sementara maksimal
+                  24 jam. Musik global, Studio Skin, Kode Redeem, Reset Musim, Gelar, Ban Permanen,
+                  dan persetujuan akhir QRIS tetap khusus GM Utama.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={coGmTargetId}
+                    onChange={(e) => setCoGmTargetId(e.target.value)}
+                    placeholder="ID Ninja yang diangkat Executive"
+                    className="min-w-0 flex-1 rounded-lg border border-[#74c0fc]/35 bg-[#0f1726] px-2.5 py-1.5 text-xs text-white placeholder:text-white/40"
+                  />
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const rec = await appointCoGmByNinjaId(coGmTargetId, actorUid);
+                        flash('ok', `${rec.username} resmi diangkat sebagai Executive!`);
+                        setCoGmTargetId('');
+                      } catch (e) {
+                        flash('err', e instanceof Error ? e.message : 'Gagal mengangkat Executive.');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="shrink-0 rounded-lg bg-[#339af0] px-3 py-1.5 text-[11px] font-bold text-[#0b1929] hover:bg-[#4dabf7]"
+                  >
+                    Angkat
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="font-pixel text-[9px] text-[#cbb6e2]">
+                  DAFTAR EXECUTIVE AKTIF ({coGms.length})
+                </div>
+                {coGms.length === 0 ? (
+                  <p className="rounded-lg border border-white/10 bg-[#221138]/60 py-6 text-center text-[11px] text-[#b8a5cc]">
+                    Belum ada Executive yang diangkat.
+                  </p>
+                ) : (
+                  coGms.map((cg) => (
+                    <div
+                      key={cg.uid}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[#74c0fc]/30 bg-[#181633] px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <Shield className="h-3.5 w-3.5 shrink-0 text-[#74c0fc]" />
+                          <span className="truncate font-bold text-[#e7f5ff]">{cg.username}</span>
+                        </div>
+                        <div className="text-[10px] text-[#9fb8d6]">
+                          Diangkat{' '}
+                          {new Date(cg.appointedAtMs).toLocaleDateString('id-ID', {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </div>
+                      </div>
+                      <button
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await revokeCoGm(cg.uid);
+                            flash('ok', `Akses Executive ${cg.username} telah dicabut.`);
+                          } catch (e) {
+                            flash('err', e instanceof Error ? e.message : 'Gagal mencabut Executive.');
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="shrink-0 rounded-md bg-red-950/75 px-2.5 py-1 text-[10px] font-bold text-red-200 hover:bg-red-900"
+                      >
+                        Berhentikan
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}

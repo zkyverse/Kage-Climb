@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { EmoteDef, EmoteId } from '../game/emotes';
 import { GameMode, MODE_LABELS } from '../game/types';
 import { PlayerProfile } from '../services/authService';
@@ -18,6 +18,9 @@ interface TitleOverlayProps {
   broadcastBannerText?: string | null;
   pendingClaimsCount?: number;
   onClaimTopSeason?: () => void;
+  pendingGiftsCount?: number;
+  onClaimGift?: () => void;
+  isCoGm?: boolean;
   onOpenGmPanel?: () => void;
   onTriggerEmote?: (id: EmoteId) => void;
   onBuyEmote?: (emote: EmoteDef) => void;
@@ -34,6 +37,70 @@ interface TitleOverlayProps {
 
 const MODES: GameMode[] = ['classic', 'rush', 'duel'];
 
+const AnnouncementBanner: React.FC<{ text: string }> = ({ text }) => {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+  const [shouldScroll, setShouldScroll] = useState(false);
+
+  useEffect(() => {
+    const check = () => {
+      const wrap = wrapRef.current;
+      const measure = measureRef.current;
+      if (!wrap || !measure) return;
+      // Check against inner visible width with slight safety margin
+      setShouldScroll(measure.scrollWidth > wrap.clientWidth - 16);
+    };
+    check();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && wrapRef.current) {
+      ro = new ResizeObserver(check);
+      ro.observe(wrapRef.current);
+    }
+    window.addEventListener('resize', check);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', check);
+    };
+  }, [text]);
+
+  const durationSec = Math.max(9, Math.min(28, text.length * 0.19));
+
+  return (
+    <div
+      ref={wrapRef}
+      className="banner-marquee-wrap pointer-events-auto fixed inset-x-0 top-0 z-40 overflow-hidden border-b-2 border-[#ffd43b] bg-[#3b1420]/95 py-1 shadow-md"
+      role="status"
+    >
+      {/* Hidden single-line ruler to measure true text width accurately */}
+      <span
+        ref={measureRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible fixed -top-96 left-0 whitespace-nowrap font-pixel text-[8px] sm:text-[9px] tracking-wide"
+      >
+        📢 {text}
+      </span>
+
+      {shouldScroll ? (
+        <div
+          className="banner-marquee-track font-pixel text-[8px] sm:text-[9px] tracking-wide text-[#ffe066]"
+          style={{ ['--marquee-duration' as string]: `${durationSec}s` }}
+        >
+          <span className="inline-block px-8">📢 {text}</span>
+          <span className="inline-block px-8" aria-hidden="true">
+            📢 {text}
+          </span>
+        </div>
+      ) : (
+        <div className="flex items-center justify-center px-3 text-center">
+          <span className="whitespace-nowrap font-pixel text-[8px] sm:text-[9px] tracking-wide text-[#ffe066]">
+            📢 {text}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   selectedMode,
   onSelectMode,
@@ -45,6 +112,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   broadcastBannerText,
   pendingClaimsCount = 0,
   onClaimTopSeason,
+  pendingGiftsCount = 0,
+  onClaimGift,
+  isCoGm = false,
   onOpenGmPanel,
   onTriggerEmote,
   onBuyEmote,
@@ -65,17 +135,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between px-4 py-3 sm:py-5">
-      {/* Slim GM Broadcast Banner strip */}
-      {hasBanner && (
-        <div
-          className="pointer-events-auto fixed inset-x-0 top-0 z-40 flex items-center justify-center border-b-2 border-[#ffd43b] bg-[#3b1420]/95 px-3 py-1 text-center shadow-md"
-          role="status"
-        >
-          <span className="truncate font-pixel text-[8px] sm:text-[9px] tracking-wide text-[#ffe066]">
-            📢 {broadcastBannerText}
-          </span>
-        </div>
-      )}
+      {/* Smart GM Broadcast Banner strip (static when short, scrolls smoothly when overflowing) */}
+      {hasBanner && broadcastBannerText && <AnnouncementBanner text={broadcastBannerText} />}
 
       {/* Top-left sound toggle, install app & social navigation (Social snaps up when Install hides after installing!) */}
       <div className={`pointer-events-auto fixed left-3 sm:left-5 ${topOffsetClass} z-30 flex flex-col items-start gap-1.5`}>
@@ -155,18 +216,22 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           )}
         </button>
 
-        {profile?.isGameMaster && onOpenGmPanel && (
+        {(profile?.isGameMaster || isCoGm) && onOpenGmPanel && (
           <button
             type="button"
-            aria-label="Buka Panel GM"
+            aria-label={profile?.isGameMaster ? 'Buka Panel GM' : 'Buka Panel Executive'}
             onClick={(e) => {
               e.currentTarget.blur();
               onOpenGmPanel();
             }}
-            className="pixel-btn font-pixel flex cursor-pointer items-center gap-1.5 border-[#ffd43b] bg-[#5c1616]/95 px-2.5 py-1.5 text-[8px] sm:text-[9px] text-[#fff3bf] whitespace-nowrap shrink-0"
+            className={`pixel-btn font-pixel flex cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-[8px] sm:text-[9px] whitespace-nowrap shrink-0 ${
+              profile?.isGameMaster
+                ? 'border-[#ffd43b] bg-[#5c1616]/95 text-[#fff3bf]'
+                : 'border-[#74c0fc] bg-[#142d4c]/95 text-[#d0ebff]'
+            }`}
           >
-            <span aria-hidden="true">👑</span>
-            <span>PANEL GM</span>
+            <span aria-hidden="true">{profile?.isGameMaster ? '👑' : '🛡'}</span>
+            <span>{profile?.isGameMaster ? 'PANEL GM' : 'PANEL EXECUTIVE'}</span>
           </button>
         )}
 
@@ -180,8 +245,23 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             }}
             className="pixel-btn font-pixel flex cursor-pointer items-center gap-1.5 bg-[#0f5132]/95 px-2.5 py-1.5 text-[8px] sm:text-[9px] text-[#63e6be] whitespace-nowrap shrink-0"
           >
-            <span aria-hidden="true">🎁</span>
+            <span aria-hidden="true">🏆</span>
             <span>KLAIM ({pendingClaimsCount})</span>
+          </button>
+        )}
+
+        {pendingGiftsCount > 0 && onClaimGift && (
+          <button
+            type="button"
+            aria-label="Klaim hadiah masuk"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onClaimGift();
+            }}
+            className="pixel-btn font-pixel flex cursor-pointer items-center gap-1.5 border-[#ff8787] bg-[#5c1646]/95 px-2.5 py-1.5 text-[8px] sm:text-[9px] text-[#ffd8f0] whitespace-nowrap shrink-0"
+          >
+            <span aria-hidden="true">🎁</span>
+            <span>HADIAH ({pendingGiftsCount})</span>
           </button>
         )}
       </div>
@@ -397,13 +477,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </button>
         </div>
 
-        {/* Required footer credit */}
-        <div className="text-stroke-sm flex flex-col items-center gap-0.5 pt-0.5 text-center leading-tight">
-          <p className="text-[11px] font-medium tracking-wide text-[#d4a359]/95">
-            ©2026 Pandu Rizky Prasistyo
-          </p>
-          <p className="text-[11px] font-bold tracking-wider text-[#f8efd4]/90">
-            Zkyverse Studio
+        {/* Footer credit */}
+        <div className="text-stroke-sm flex flex-col items-center pt-0.5 text-center leading-tight">
+          <p className="text-[11px] font-bold tracking-wider text-[#f8efd4]/95">
+            ©2026 Zkyverse Studio
           </p>
         </div>
       </div>

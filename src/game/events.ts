@@ -1,3 +1,5 @@
+import type { ShopBundleDef, SkinPriceOverride } from './skins';
+
 export type SeasonalThemeId = 'none' | 'snow' | 'ketupat' | 'angpao' | 'lentera' | 'merdeka';
 
 export interface SeasonalEventConfig {
@@ -37,6 +39,11 @@ export interface GlobalEventsConfig {
   lastResetSeasonKey?: string | null;
   activeBgmId?: string | null;
   guildMission?: GuildMissionConfig | null;
+  gmHideClassic?: boolean;
+  gmHideRush?: boolean;
+  gmHideLevel?: boolean;
+  skinPricing?: Record<string, SkinPriceOverride> | null;
+  shopBundles?: ShopBundleDef[] | null;
   updatedAtMs?: number;
 }
 
@@ -60,6 +67,11 @@ export const DEFAULT_GLOBAL_EVENTS: GlobalEventsConfig = {
   lastResetSeasonKey: null,
   activeBgmId: 'default',
   guildMission: null,
+  gmHideClassic: false,
+  gmHideRush: false,
+  gmHideLevel: false,
+  skinPricing: null,
+  shopBundles: null,
 };
 
 export const SEASONAL_THEME_META: Record<

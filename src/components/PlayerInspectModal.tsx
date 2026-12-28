@@ -4,12 +4,14 @@ import { formatRaceTime } from '../game/types';
 import { getNinjaSkin } from '../game/skins';
 import { drawNinjaSprite } from '../game/sprites';
 import { formatLastSeen, isPlayerOnline } from '../game/guild';
+import { getAccountLevelInfo, getAccountLevelTier } from '../game/levels';
 import { updateProfileBio } from '../services/authService';
 import {
   PlayerInspectData,
   fetchPlayerInspectByNinjaId,
   fetchPlayerInspectByUid,
 } from '../services/playerInspectService';
+import { LevelBadge } from './LevelBadge';
 import { StyledNickname } from './StyledNickname';
 import { TitleCrestBadge } from './TitleCrestBadge';
 
@@ -18,6 +20,7 @@ interface PlayerInspectModalProps {
   targetUid?: string | null;
   targetNinjaId?: string | null;
   isSelf?: boolean;
+  isFriend?: boolean;
   onBioSaved?: (bio: string) => void;
   onOpenAccountSettings?: () => void;
   onClose: () => void;
@@ -82,6 +85,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
   targetUid,
   targetNinjaId,
   isSelf = false,
+  isFriend = false,
   onBioSaved,
   onOpenAccountSettings,
   onClose,
@@ -135,6 +139,8 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
   const online = data
     ? isSelf || isPlayerOnline(data.lastSeenAtMs, now, data.isOnline)
     : false;
+  const levelInfo = data ? getAccountLevelInfo(data.accountExp || 0) : null;
+  const levelTier = levelInfo ? getAccountLevelTier(levelInfo.level) : null;
 
   const handleSaveBio = async () => {
     if (!data || !isSelf) return;
@@ -212,16 +218,18 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                       wingClassName="h-3.5 w-4"
                     />
                   </div>
-                  <div className="flex items-center gap-1.5 text-[10px]">
-                    <span
-                      className={`inline-block h-2 w-2 rounded-full ${
-                        online ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]' : 'bg-slate-400'
-                      }`}
-                    />
-                    <span className={online ? 'text-emerald-300' : 'text-[#b8a5cc]'}>
-                      {online ? 'Online' : formatLastSeen(data.lastSeenAtMs, now, data.isOnline)}
-                    </span>
-                  </div>
+                  {(isSelf || isFriend) && (
+                    <div className="flex items-center gap-1.5 text-[10px]">
+                      <span
+                        className={`inline-block h-2 w-2 rounded-full ${
+                          online ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]' : 'bg-slate-400'
+                        }`}
+                      />
+                      <span className={online ? 'text-emerald-300' : 'text-[#b8a5cc]'}>
+                        {online ? 'Online' : formatLastSeen(data.lastSeenAtMs, now, data.isOnline)}
+                      </span>
+                    </div>
+                  )}
                   <TitleCrestBadge
                     trophies={data.trophies}
                     isGameMaster={data.isGameMaster}
@@ -238,6 +246,38 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                         <span className="ml-1 rounded bg-[#ffd43b]/20 px-1 text-[9px] text-[#ffd43b]">
                           {skin.yearBadge}
                         </span>
+                      )}
+                    </div>
+                  )}
+                  {levelInfo && levelTier && (
+                    <div className="pt-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                        <LevelBadge level={levelInfo.level} size="sm" />
+                        {isSelf && (
+                          <span
+                            className="tabular-nums text-[9px] font-bold"
+                            style={{ color: levelTier.accent }}
+                          >
+                            {levelInfo.isMax
+                              ? 'EXP MAKS'
+                              : `${levelInfo.currentExp.toLocaleString('id-ID')} / ${levelInfo.nextLevelExp.toLocaleString('id-ID')} EXP`}
+                          </span>
+                        )}
+                      </div>
+                      {isSelf && (
+                        <div
+                          className="h-2 w-full overflow-hidden rounded-sm bg-[#0f091b]"
+                          style={{ border: `1px solid ${levelTier.borderStart}80` }}
+                        >
+                          <div
+                            className="h-full transition-all"
+                            style={{
+                              width: `${levelInfo.progressPct}%`,
+                              background: levelTier.barGradient,
+                              boxShadow: `0 0 8px ${levelTier.glow}`,
+                            }}
+                          />
+                        </div>
                       )}
                     </div>
                   )}

@@ -2,13 +2,15 @@ import React, { useState } from 'react';
 import { SpecialTitleId, TITLE_TIERS } from '../game/ranks';
 import {
   LeaderboardEntry,
+  LevelLeaderboardEntry,
   RushLeaderboardEntry,
   formatRaceTime,
 } from '../game/types';
+import { LevelBadge } from './LevelBadge';
 import { StyledNickname } from './StyledNickname';
 import { TitleCrestBadge } from './TitleCrestBadge';
 
-export type LeaderboardTab = 'rush' | 'classic';
+export type LeaderboardTab = 'rush' | 'classic' | 'level';
 
 function resolveTitleProps(entry: {
   title?: string;
@@ -58,6 +60,7 @@ interface LeaderboardModalProps {
   initialTab?: LeaderboardTab;
   classicEntries: LeaderboardEntry[];
   rushEntries: RushLeaderboardEntry[];
+  levelEntries: LevelLeaderboardEntry[];
   highlightId?: string | null;
   onInspectPlayer?: (target: { uid?: string; ninjaId?: string }) => void;
   onClose: () => void;
@@ -67,11 +70,22 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   initialTab = 'rush',
   classicEntries,
   rushEntries,
+  levelEntries,
   highlightId = null,
   onInspectPlayer,
   onClose,
 }) => {
   const [tab, setTab] = useState<LeaderboardTab>(initialTab);
+
+  const countText =
+    tab === 'rush'
+      ? `${rushEntries.slice(0, 20).length} / 20`
+      : tab === 'classic'
+        ? `${classicEntries.slice(0, 20).length} / 20`
+        : `${levelEntries.slice(0, 20).length} / 20`;
+
+  const footerNote =
+    tab === 'level' ? 'Peringkat level tertinggi Shinobi' : 'Top 10 dapat hadiah mingguan';
 
   return (
     <div
@@ -98,29 +112,38 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           </button>
         </div>
 
-        {/* Dedicated Leaderboard Tabs */}
-        <div className="grid grid-cols-2 gap-1.5 bg-[#160f24] p-1 border-2 border-[#3b242e]">
+        {/* Dedicated 3-Tab Switcher */}
+        <div className="grid grid-cols-3 gap-1 bg-[#160f24] p-1 border-2 border-[#3b242e]">
           <button
             type="button"
             onClick={() => setTab('rush')}
-            className={`cursor-pointer py-2 text-xs font-bold transition-colors ${
+            className={`cursor-pointer px-1.5 py-2 text-[11px] font-bold transition-colors whitespace-nowrap ${
               tab === 'rush' ? 'bg-[#d93829] text-[#fff9e6]' : 'text-[#cbb9d9] hover:text-white'
             }`}
           >
-            Kilat Puncak (Waktu)
+            Kilat Puncak
           </button>
           <button
             type="button"
             onClick={() => setTab('classic')}
-            className={`cursor-pointer py-2 text-xs font-bold transition-colors ${
+            className={`cursor-pointer px-1.5 py-2 text-[11px] font-bold transition-colors whitespace-nowrap ${
               tab === 'classic' ? 'bg-[#d93829] text-[#fff9e6]' : 'text-[#cbb9d9] hover:text-white'
             }`}
           >
-            Bayangan Tanpa Batas
+            Bayangan
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('level')}
+            className={`cursor-pointer px-1.5 py-2 text-[11px] font-bold transition-colors whitespace-nowrap ${
+              tab === 'level' ? 'bg-[#d93829] text-[#fff9e6]' : 'text-[#cbb9d9] hover:text-white'
+            }`}
+          >
+            Level
           </button>
         </div>
 
-        {tab === 'rush' ? (
+        {tab === 'rush' && (
           rushEntries.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
               <p className="text-sm font-semibold text-[#f8efd4]">
@@ -211,46 +234,127 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               </table>
             </div>
           )
-        ) : classicEntries.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-            <p className="text-sm font-semibold text-[#f8efd4]">
-              Belum ada rekor Bayangan Tanpa Batas.
-            </p>
-            <p className="max-w-xs text-xs text-[#cbb9d9]">
-              Mainkan mode endless — skor terbaik otomatis masuk 20 teratas online (Top 10 dapat hadiah musim)!
-            </p>
-          </div>
-        ) : (
-          <div className="flex-1 overflow-y-auto pr-1">
-            <table className="w-full border-collapse text-left text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b-2 border-[#3b242e] text-[10px] uppercase tracking-wider text-[#d4a359]">
-                  <th className="py-2 pr-2 font-bold">#</th>
-                  <th className="py-2 pr-2 font-bold">Ninja</th>
-                  <th className="py-2 pr-2 font-bold text-right">Skor</th>
-                  <th className="py-2 pl-2 font-bold text-right">Kombo</th>
-                </tr>
-              </thead>
-              <tbody>
-                {classicEntries.slice(0, 20).map((entry, idx) => (
-                  <React.Fragment key={entry.id}>
-                    {idx === 10 && (
-                      <tr className="border-y border-[#ffd43b]/40 bg-[#2c1c12]/70">
+        )}
+
+        {tab === 'classic' && (
+          classicEntries.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+              <p className="text-sm font-semibold text-[#f8efd4]">
+                Belum ada rekor Bayangan Tanpa Batas.
+              </p>
+              <p className="max-w-xs text-xs text-[#cbb9d9]">
+                Mainkan mode endless — skor terbaik otomatis masuk 20 teratas online (Top 10 dapat hadiah musim)!
+              </p>
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto pr-1">
+              <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b-2 border-[#3b242e] text-[10px] uppercase tracking-wider text-[#d4a359]">
+                    <th className="py-2 pr-2 font-bold">#</th>
+                    <th className="py-2 pr-2 font-bold">Ninja</th>
+                    <th className="py-2 pr-2 font-bold text-right">Skor</th>
+                    <th className="py-2 pl-2 font-bold text-right">Kombo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {classicEntries.slice(0, 20).map((entry, idx) => (
+                    <React.Fragment key={entry.id}>
+                      {idx === 10 && (
+                        <tr className="border-y border-[#ffd43b]/40 bg-[#2c1c12]/70">
+                          <td
+                            colSpan={4}
+                            className="py-1.5 text-center text-[9px] font-bold uppercase tracking-wider text-[#ffe066]"
+                          >
+                            ▲ Top 10 dapat hadiah musim · #11–20 non-hadiah ▼
+                          </td>
+                        </tr>
+                      )}
+                      <tr
+                        className={`border-b border-[#2e2038] ${
+                          highlightId === entry.id
+                            ? 'bg-[#5c222e]/65'
+                            : idx % 2 === 0
+                              ? 'bg-[#1e152c]/50'
+                              : ''
+                        }`}
+                      >
                         <td
-                          colSpan={4}
-                          className="py-1.5 text-center text-[9px] font-bold uppercase tracking-wider text-[#ffe066]"
+                          className={`font-pixel tabular-nums py-2.5 pr-2 text-[11px] ${
+                            idx === 0
+                              ? 'text-[#ffd43b]'
+                              : idx === 1
+                                ? 'text-[#e2e8f0]'
+                                : idx === 2
+                                  ? 'text-[#f09d51]'
+                                  : idx < 10
+                                    ? 'text-[#cbb9d9]'
+                                    : 'text-[#7c6a92]'
+                          }`}
                         >
-                          ▲ Top 10 dapat hadiah musim · #11–20 non-hadiah ▼
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 pr-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onInspectPlayer?.({ uid: entry.uid, ninjaId: entry.name })
+                            }
+                            className="cursor-pointer text-left font-semibold text-[#fff9e6] underline decoration-[#ffd43b]/40 underline-offset-2 hover:text-[#ffd43b]"
+                          >
+                            <StyledNickname
+                              name={entry.name}
+                              nickStyleId={entry.nickStyle}
+                              isGameMaster={Boolean(
+                                entry.isGameMaster || entry.title === 'Game Master'
+                              )}
+                              className="font-semibold"
+                              wingClassName="h-3 w-3.5"
+                            />
+                          </button>
+                          {renderPlayerTitle(entry)}
+                        </td>
+                        <td className="font-pixel tabular-nums py-2.5 pr-2 text-right text-[11px] text-[#ffe066]">
+                          {entry.score}
+                        </td>
+                        <td className="tabular-nums py-2.5 pl-2 text-right text-[#ff922b]">
+                          {entry.bestCombo}
                         </td>
                       </tr>
-                    )}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        )}
+
+        {tab === 'level' && (
+          levelEntries.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+              <p className="text-sm font-semibold text-[#f8efd4]">
+                Belum ada peringkat level tercatat.
+              </p>
+              <p className="max-w-xs text-xs text-[#cbb9d9]">
+                Terus main dan tingkatkan level Shinobi kamu untuk tampil di daftar ini!
+              </p>
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto pr-1">
+              <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b-2 border-[#3b242e] text-[10px] uppercase tracking-wider text-[#d4a359]">
+                    <th className="py-2 pr-2 font-bold">#</th>
+                    <th className="py-2 pr-2 font-bold">Ninja</th>
+                    <th className="py-2 pl-2 font-bold text-right">Level</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {levelEntries.slice(0, 20).map((entry, idx) => (
                     <tr
+                      key={entry.id}
                       className={`border-b border-[#2e2038] ${
-                        highlightId === entry.id
-                          ? 'bg-[#5c222e]/65'
-                          : idx % 2 === 0
-                            ? 'bg-[#1e152c]/50'
-                            : ''
+                        idx % 2 === 0 ? 'bg-[#1e152c]/50' : ''
                       }`}
                     >
                       <td
@@ -288,29 +392,20 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                         </button>
                         {renderPlayerTitle(entry)}
                       </td>
-                      <td className="font-pixel tabular-nums py-2.5 pr-2 text-right text-[11px] text-[#ffe066]">
-                        {entry.score}
-                      </td>
-                      <td className="tabular-nums py-2.5 pl-2 text-right text-[#ff922b]">
-                        {entry.bestCombo}
+                      <td className="py-2.5 pl-2 text-right align-middle">
+                        <LevelBadge level={entry.level} size="sm" />
                       </td>
                     </tr>
-                  </React.Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
         )}
 
         <div className="flex items-center justify-between gap-3 border-t-2 border-[#3b242e] pt-3">
-          <span className="text-[11px] text-[#9c8ab0]">
-            Top 10 dapat hadiah mingguan
-          </span>
-          <span className="text-xs tabular-nums text-[#d4a359]">
-            {tab === 'rush'
-              ? `${rushEntries.slice(0, 20).length} / 20`
-              : `${classicEntries.slice(0, 20).length} / 20`}
-          </span>
+          <span className="text-[11px] text-[#9c8ab0]">{footerNote}</span>
+          <span className="text-xs tabular-nums text-[#d4a359]">{countText}</span>
         </div>
       </div>
     </div>

@@ -852,6 +852,50 @@ function drawSkinAura(
       px(ctx, 8, -5 + offsetY, 1, 3, '#f7ebd2');
       px(ctx, 7, -4 + offsetY, 3, 1, '#c9a86a');
     }
+  } else if (aura === 'frost_shards') {
+    ctx.fillStyle = `rgba(116, 192, 252, ${(pulse + 0.03).toFixed(2)})`;
+    ctx.fillRect(-12, -16 + offsetY, 24, 34);
+    const dy = Math.round((time * 16) % 12);
+    px(ctx, -11, -13 + dy + offsetY, 2, 3, '#e7f5ff');
+    px(ctx, -10, -12 + dy + offsetY, 1, 1, '#74c0fc');
+    px(ctx, 9, -6 + ((dy + 6) % 12) + offsetY, 2, 3, '#d0ebff');
+    px(ctx, 10, -5 + ((dy + 6) % 12) + offsetY, 1, 1, '#ffffff');
+    if (Math.sin(time * 5) > 0) px(ctx, -12, 2 + offsetY, 2, 2, '#a5f3fc');
+  } else if (aura === 'sakura') {
+    ctx.fillStyle = `rgba(255, 184, 210, ${(pulse * 0.75).toFixed(2)})`;
+    ctx.fillRect(-12, -15 + offsetY, 24, 32);
+    const py = Math.round((time * 11) % 14);
+    const pxOff = Math.round(Math.sin(time * 4) * 2);
+    px(ctx, -11 + pxOff, -14 + py + offsetY, 2, 2, '#fcc2d7');
+    px(ctx, 8 - pxOff, -8 + ((py + 7) % 14) + offsetY, 2, 2, '#ffdeeb');
+  } else if (aura === 'venom_mist') {
+    ctx.fillStyle = `rgba(81, 207, 102, ${(pulse * 0.85).toFixed(2)})`;
+    ctx.fillRect(-12, -14 + offsetY, 24, 32);
+    const vy = -6 + offsetY - Math.round((time * 15) % 10);
+    px(ctx, -11, vy, 2, 2, '#69db7c');
+    px(ctx, -10, vy - 2, 1, 1, '#b2f2bb');
+    px(ctx, 9, vy + 5, 2, 2, '#40c057');
+    px(ctx, 10, vy + 3, 1, 1, '#d3f9d8');
+  } else if (aura === 'blood_moon') {
+    ctx.fillStyle = `rgba(201, 42, 42, ${(pulse + 0.04).toFixed(2)})`;
+    ctx.fillRect(-13, -17 + offsetY, 26, 36);
+    // Subtle floating crimson moon disc behind shoulders
+    ctx.fillStyle = `rgba(224, 49, 49, ${(0.22 + 0.06 * Math.sin(time * 3)).toFixed(2)})`;
+    ctx.fillRect(-9, -15 + offsetY, 18, 12);
+    const by = -10 + offsetY - Math.round((time * 14) % 9);
+    px(ctx, -11, by, 2, 2, '#ff6b6b');
+    px(ctx, 9, by + 4, 2, 2, '#ffa8a8');
+  } else if (aura === 'imperial_gold') {
+    ctx.fillStyle = `rgba(255, 212, 59, ${(pulse + 0.05).toFixed(2)})`;
+    ctx.fillRect(-14, -18 + offsetY, 28, 38);
+    ctx.fillStyle = `rgba(255, 243, 191, ${(pulse * 0.7).toFixed(2)})`;
+    ctx.fillRect(-10, -14 + offsetY, 20, 30);
+    const sy1 = -14 + offsetY + Math.round(Math.sin(time * 4) * 2);
+    const sy2 = -6 + offsetY + Math.round(Math.cos(time * 4.5) * 2);
+    px(ctx, -12, sy1, 2, 2, '#fff9db');
+    px(ctx, -11, sy1 - 1, 1, 4, '#ffd43b');
+    px(ctx, 10, sy2, 2, 2, '#ffffff');
+    px(ctx, 11, sy2 - 1, 1, 4, '#ffe066');
   }
 }
 
@@ -924,6 +968,38 @@ function drawSkinBackStyle(
     px(ctx, -10, 4 + offsetY + (1 - flutter), 4, 10, outline);
     px(ctx, -9, 5 + offsetY + (1 - flutter), 2, 8, scarfA);
     px(ctx, -9, 12 + offsetY + (1 - flutter), 2, 1, scarfB);
+  } else if (scarfStyle === 'fallen_wings') {
+    // Contrasting obsidian-black & ivory-white feathered wings (fallen angel silhouette)
+    const flap = Math.round(Math.sin(time * 5.8) * 1.6);
+    // Left wing: dark obsidian outer, crisp ivory inner tips
+    px(ctx, -18, -7 + offsetY + flap, 12, 5, '#09070d');
+    px(ctx, -17, -6 + offsetY + flap, 9, 3, scarfA);
+    px(ctx, -19, -9 + offsetY + flap, 5, 3, '#d0bfff');
+    px(ctx, -16, -2 + offsetY + flap, 10, 4, '#09070d');
+    px(ctx, -15, -1 + offsetY + flap, 8, 2, '#2b1942');
+    px(ctx, -14, 2 + offsetY + flap, 7, 3, scarfB);
+    px(ctx, -12, 4 + offsetY + flap, 5, 2, '#ffd43b');
+    // Right wing peek: luminous ivory feather counterpoint
+    px(ctx, 6, -6 + offsetY + flap, 10, 4, '#09070d');
+    px(ctx, 7, -5 + offsetY + flap, 8, 2, scarfB);
+    px(ctx, 8, -2 + offsetY + flap, 6, 3, '#c084fc');
+    px(ctx, 10, -8 + offsetY + flap, 4, 2, '#ffd43b');
+  } else if (scarfStyle === 'phoenix_wings') {
+    // Blazing layered phoenix wings in amber-gold, crimson & white-hot tips
+    const flap = Math.round(Math.sin(time * 7.2) * 1.8);
+    // Left wing
+    px(ctx, -18, -8 + offsetY + flap, 12, 5, outline);
+    px(ctx, -17, -7 + offsetY + flap, 10, 3, '#e8590c');
+    px(ctx, -19, -10 + offsetY + flap, 6, 3, '#ffd43b');
+    px(ctx, -16, -3 + offsetY + flap, 10, 4, outline);
+    px(ctx, -15, -2 + offsetY + flap, 8, 2, '#f76707');
+    px(ctx, -14, 1 + offsetY + flap, 7, 3, '#ffd43b');
+    px(ctx, -11, 3 + offsetY + flap, 5, 2, '#fff9db');
+    // Right wing peek
+    px(ctx, 6, -7 + offsetY + flap, 10, 4, outline);
+    px(ctx, 7, -6 + offsetY + flap, 8, 2, '#ff922b');
+    px(ctx, 8, -3 + offsetY + flap, 6, 3, '#ffd43b');
+    px(ctx, 10, -9 + offsetY + flap, 4, 2, '#fff9db');
   } else if (scarfStyle === 'short') {
     px(ctx, -10, -2 + offsetY, 4, 5 + flutter, scarfA);
     px(ctx, -11, 2 + offsetY, 3, 2, scarfB);
@@ -1064,6 +1140,41 @@ function drawSkinHeadgear(
     px(ctx, -1, -22 + offsetY, 3, 7, '#7048e8');
     px(ctx, 6, -20 + offsetY, 3, 5, '#5f3dc4');
     px(ctx, 0, -21 + offsetY, 1, 2, '#66d9e8');
+  } else if (headgear === 'dragon_horns_gold') {
+    // Imperial curved golden dragon horns with emerald brow gem
+    px(ctx, -8, -13 + offsetY, 16, 2, '#0ca678');
+    px(ctx, -2, -14 + offsetY, 4, 3, '#ffd43b');
+    px(ctx, -1, -13 + offsetY, 2, 1, '#63e6be');
+    // Left dragon horn
+    px(ctx, -9, -15 + offsetY, 4, 6, outline);
+    px(ctx, -8, -14 + offsetY, 2, 5, '#d97706');
+    px(ctx, -12, -19 + offsetY, 4, 5, outline);
+    px(ctx, -11, -18 + offsetY, 2, 4, '#ffd43b');
+    px(ctx, -13, -22 + offsetY, 3, 4, '#fff9db');
+    // Right dragon horn
+    px(ctx, 5, -15 + offsetY, 4, 6, outline);
+    px(ctx, 6, -14 + offsetY, 2, 5, '#d97706');
+    px(ctx, 8, -19 + offsetY, 4, 5, outline);
+    px(ctx, 9, -18 + offsetY, 2, 4, '#ffd43b');
+    px(ctx, 10, -22 + offsetY, 3, 4, '#fff9db');
+  } else if (headgear === 'crimson_moon') {
+    // Dark samurai band crowned with a glowing blood-red crescent moon
+    px(ctx, -9, -13 + offsetY, 18, 3, '#0c070a');
+    px(ctx, -8, -12 + offsetY, 16, 1, '#e03131');
+    px(ctx, -2, -20 + offsetY, 6, 2, '#ff4d4f');
+    px(ctx, -4, -18 + offsetY, 3, 5, '#e03131');
+    px(ctx, -2, -14 + offsetY, 6, 2, '#c92a2a');
+    px(ctx, 2, -19 + offsetY, 2, 2, '#ffc9c9');
+  } else if (headgear === 'ice_crown') {
+    // Sharp crystalline frost crown
+    px(ctx, -9, -14 + offsetY, 18, 3, '#0b2239');
+    px(ctx, -8, -13 + offsetY, 16, 2, '#74c0fc');
+    px(ctx, -9, -19 + offsetY, 3, 6, '#a5d8ff');
+    px(ctx, -5, -17 + offsetY, 2, 4, '#339af0');
+    px(ctx, -1, -22 + offsetY, 3, 9, '#e7f5ff');
+    px(ctx, 0, -20 + offsetY, 1, 4, '#ffffff');
+    px(ctx, 3, -17 + offsetY, 2, 4, '#339af0');
+    px(ctx, 6, -19 + offsetY, 3, 6, '#a5d8ff');
   }
 }
 
@@ -1100,6 +1211,16 @@ function drawSkinFaceOverlay(
     px(ctx, -3, -1 + offsetY, 7, 2, '#ffd43b');
     px(ctx, -1, -1 + offsetY, 1, 2, '#5c3a21');
     px(ctx, 2, -1 + offsetY, 1, 2, '#5c3a21');
+  } else if (face === 'viper_mask') {
+    // Dark tactical fang mask with toxic neon green vents & glowing eye slits
+    px(ctx, -4, -2 + offsetY, 9, 5, '#0b1710');
+    px(ctx, -3, -1 + offsetY, 7, 3, '#183626');
+    px(ctx, -2, -1 + offsetY, 2, 1, '#69db7c');
+    px(ctx, 2, -1 + offsetY, 2, 1, '#69db7c');
+    px(ctx, -1, 1 + offsetY, 1, 2, '#d3f9d8');
+    px(ctx, 2, 1 + offsetY, 1, 2, '#d3f9d8');
+    px(ctx, -1, -4 + offsetY, 3, 2, '#8ce99a');
+    px(ctx, 3, -4 + offsetY, 3, 2, '#8ce99a');
   }
 }
 

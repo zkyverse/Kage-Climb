@@ -23,6 +23,7 @@ import {
   GUILD_WAR_LOSS_EXP,
   GUILD_WAR_MAX_REPS,
   GUILD_WAR_WIN_EXP,
+  GuildJoinMode,
   GuildRole,
   GuildWarRoundSlot,
   HELP_REQUEST_COOLDOWN_MS,
@@ -30,6 +31,7 @@ import {
   HelpRequestCurrency,
   MAX_CHAT_MESSAGES,
   PresenceEntry,
+  checkGuildJoinEligibility,
   computeGuildWarScore,
   countUnreadMessages,
   createEmptyWarRounds,
@@ -38,7 +40,9 @@ import {
   getGuildLevelInfo,
   isValidRandomGuildTag,
   makeFriendPairId,
+  normalizeGuildJoinMode,
 } from '../game/guild';
+import { getAccountLevelInfo } from '../game/levels';
 import { SpecialTitleId, isValidSpecialTitle } from '../game/ranks';
 import { PlayerProfile } from './authService';
 import { DUEL_SUMMIT_HEIGHT, DuelRoomData } from './gameCloudService';
@@ -89,6 +93,10 @@ export interface GuildData {
   level: number;
   wins: number;
   losses: number;
+  joinMode: GuildJoinMode;
+  minTrophies: number;
+  minLevel: number;
+  invitedUids: string[];
   createdAtMs: number;
 }
 
@@ -97,10 +105,20 @@ export interface GuildMemberItem {
   name: string;
   role: GuildRole;
   trophies: number;
+  level?: number;
   isGameMaster: boolean;
   specialTitle?: SpecialTitleId | null;
   nickStyle?: string | null;
   donationCount?: number;
+}
+
+export interface GuildJoinRequest {
+  uid: string;
+  name: string;
+  trophies: number;
+  level: number;
+  status: 'pending';
+  createdAtMs: number;
 }
 
 export interface GuildWarData {
@@ -577,6 +595,12 @@ function mapGuildDoc(id: string, data: Record<string, unknown>): GuildData {
     level: Number(data.level || 1),
     wins: Number(data.wins || 0),
     losses: Number(data.losses || 0),
+    joinMode: normalizeGuildJoinMode(data.joinMode),
+    minTrophies: Math.max(0, Math.floor(Number(data.minTrophies || 0))),
+    minLevel: Math.max(1, Math.min(100, Math.floor(Number(data.minLevel || 1)))),
+    invitedUids: Array.isArray(data.invitedUids)
+      ? (data.invitedUids as unknown[]).filter((u): u is string => typeof u === 'string')
+      : [],
     createdAtMs: getTimestampMs(data.createdAt),
   };
 }
@@ -641,6 +665,7 @@ export function subscribeGuildMembers(
               ...m,
               name: String(pd.username || pd.displayName || m.name).slice(0, 20),
               trophies: Math.max(0, Math.floor(Number(pd.trophies ?? m.trophies))),
+              level: getAccountLevelInfo(Math.max(0, Math.floor(Number(pd.accountExp || 0)))).level,
               isGameMaster: Boolean(pd.isGameMaster ?? m.isGameMaster),
               specialTitle: isValidSpecialTitle(pd.specialTitle) ? pd.specialTitle : null,
               nickStyle: typeof pd.equippedNickStyle === 'string' ? pd.equippedNickStyle : null,
@@ -658,6 +683,50 @@ export function subscribeGuildMembers(
       });
     },
     () => cb([])
+  );
+}
+
+/** Fetches any guild's roster once for pre-join inspection (trophies, level, donations). */
+export async function fetchGuildMembersOnce(guildId: string): Promise<GuildMemberItem[]> {
+  const roleOrder: Record<GuildRole, number> = { leader: 0, co_leader: 1, member: 2 };
+  const snap = await getDocs(query(collection(db, 'guilds', guildId, 'members'), limit(30)));
+  const baseList: GuildMemberItem[] = snap.docs.map((d) => {
+    const data = d.data();
+    const role: GuildRole =
+      data.role === 'leader' || data.role === 'co_leader' ? data.role : 'member';
+    return {
+      uid: d.id,
+      name: String(data.name || 'Ninja'),
+      role,
+      trophies: Math.max(0, Math.floor(Number(data.trophies || 0))),
+      level: 1,
+      isGameMaster: Boolean(data.isGameMaster),
+      specialTitle: isValidSpecialTitle(data.specialTitle) ? data.specialTitle : null,
+      donationCount: Math.max(0, Math.floor(Number(data.donationCount || 0))),
+    };
+  });
+  const enriched = await Promise.all(
+    baseList.map(async (m) => {
+      try {
+        const pSnap = await getDoc(doc(db, 'users', m.uid, 'public', 'profile'));
+        if (!pSnap.exists()) return m;
+        const pd = pSnap.data();
+        return {
+          ...m,
+          name: String(pd.username || pd.displayName || m.name).slice(0, 20),
+          trophies: Math.max(0, Math.floor(Number(pd.trophies ?? m.trophies))),
+          level: getAccountLevelInfo(Math.max(0, Math.floor(Number(pd.accountExp || 0)))).level,
+          isGameMaster: Boolean(pd.isGameMaster ?? m.isGameMaster),
+          specialTitle: isValidSpecialTitle(pd.specialTitle) ? pd.specialTitle : null,
+          nickStyle: typeof pd.equippedNickStyle === 'string' ? pd.equippedNickStyle : null,
+        };
+      } catch {
+        return m;
+      }
+    })
+  );
+  return enriched.sort(
+    (a, b) => roleOrder[a.role] - roleOrder[b.role] || b.trophies - a.trophies
   );
 }
 
@@ -701,6 +770,10 @@ export async function createGuild(
     level: 1,
     wins: 0,
     losses: 0,
+    joinMode: 'open',
+    minTrophies: 0,
+    minLevel: 1,
+    invitedUids: [],
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -733,20 +806,37 @@ export async function createGuild(
     level: 1,
     wins: 0,
     losses: 0,
+    joinMode: 'open',
+    minTrophies: 0,
+    minLevel: 1,
+    invitedUids: [],
     createdAtMs: Date.now(),
   };
 }
 
 export async function joinGuild(me: PlayerProfile, guild: GuildData): Promise<void> {
   if (guild.memberUids.includes(me.uid)) return;
-  if (guild.memberCount >= GUILD_MAX_MEMBERS) {
-    throw new Error('Guild sudah penuh (maks 25 anggota).');
+  const myLevel = getAccountLevelInfo(me.accountExp || 0).level;
+  const isInvited = guild.invitedUids.includes(me.uid);
+  const elig = checkGuildJoinEligibility(
+    guild,
+    { trophies: me.trophies, level: myLevel, alreadyInGuild: Boolean(me.guildId) },
+    isInvited
+  );
+  if (!elig.canJoinDirectly) {
+    throw new Error(
+      elig.canRequestJoin
+        ? 'Guild ini khusus undangan. Kirim permintaan gabung terlebih dahulu.'
+        : elig.reason || 'Belum memenuhi syarat bergabung.'
+    );
   }
   const nextMembers = Array.from(new Set([...guild.memberUids, me.uid]));
+  const nextInvited = guild.invitedUids.filter((u) => u !== me.uid);
   const batch = writeBatch(db);
   batch.update(doc(db, 'guilds', guild.guildId), {
     memberUids: nextMembers,
     memberCount: nextMembers.length,
+    invitedUids: nextInvited,
     updatedAt: serverTimestamp(),
   });
   batch.set(doc(db, 'guilds', guild.guildId, 'members', me.uid), {
@@ -763,6 +853,109 @@ export async function joinGuild(me: PlayerProfile, guild: GuildData): Promise<vo
     updatedAt: serverTimestamp(),
   });
   await batch.commit();
+}
+
+export async function updateGuildSettings(
+  guildId: string,
+  settings: { joinMode: GuildJoinMode; minTrophies: number; minLevel: number }
+): Promise<void> {
+  await updateDoc(doc(db, 'guilds', guildId), {
+    joinMode: normalizeGuildJoinMode(settings.joinMode),
+    minTrophies: Math.max(0, Math.min(100_000, Math.floor(settings.minTrophies || 0))),
+    minLevel: Math.max(1, Math.min(100, Math.floor(settings.minLevel || 1))),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function invitePlayerToGuildByNinjaId(
+  guild: GuildData,
+  rawNinjaId: string
+): Promise<string> {
+  const cleanLower = rawNinjaId.trim().replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
+  if (cleanLower.length < 3) throw new Error('ID Ninja minimal 3 karakter.');
+  const nameSnap = await getDoc(doc(db, 'usernames', cleanLower));
+  if (!nameSnap.exists()) throw new Error('Pemain dengan ID tersebut tidak ditemukan.');
+  const targetUid = String(nameSnap.data().uid || '');
+  const targetName = String(nameSnap.data().username || rawNinjaId.trim());
+  if (!targetUid) throw new Error('Profil pemain tidak valid.');
+  if (guild.memberUids.includes(targetUid)) {
+    throw new Error(`${targetName} sudah menjadi anggota guild ini.`);
+  }
+  const nextInvited = Array.from(new Set([...guild.invitedUids, targetUid])).slice(0, 50);
+  await updateDoc(doc(db, 'guilds', guild.guildId), {
+    invitedUids: nextInvited,
+    updatedAt: serverTimestamp(),
+  });
+  return targetName;
+}
+
+export function subscribeGuildJoinRequests(
+  guildId: string,
+  cb: (reqs: GuildJoinRequest[]) => void
+): () => void {
+  const q = query(collection(db, 'guilds', guildId, 'join_requests'), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: GuildJoinRequest[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            uid: String(data.uid || d.id),
+            name: String(data.name || 'Ninja'),
+            trophies: Math.max(0, Math.floor(Number(data.trophies || 0))),
+            level: Math.max(1, Math.floor(Number(data.level || 1))),
+            status: 'pending' as const,
+            createdAtMs: Number(data.createdAtMs || 0),
+          };
+        })
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function requestJoinGuild(me: PlayerProfile, guild: GuildData): Promise<void> {
+  const myLevel = getAccountLevelInfo(me.accountExp || 0).level;
+  const elig = checkGuildJoinEligibility(
+    guild,
+    { trophies: me.trophies, level: myLevel, alreadyInGuild: Boolean(me.guildId) },
+    guild.invitedUids.includes(me.uid)
+  );
+  if (!elig.canRequestJoin && !elig.canJoinDirectly) {
+    throw new Error(elig.reason || 'Belum memenuhi syarat bergabung.');
+  }
+  await setDoc(doc(db, 'guilds', guild.guildId, 'join_requests', me.uid), {
+    uid: me.uid,
+    name: me.username.slice(0, 20),
+    trophies: me.trophies,
+    level: myLevel,
+    status: 'pending',
+    createdAtMs: Date.now(),
+  });
+}
+
+export async function cancelJoinRequest(guildId: string, uid: string): Promise<void> {
+  await deleteDoc(doc(db, 'guilds', guildId, 'join_requests', uid));
+}
+
+export async function approveJoinRequest(guild: GuildData, req: GuildJoinRequest): Promise<void> {
+  if (guild.memberCount >= GUILD_MAX_MEMBERS) {
+    throw new Error('Guild sudah penuh (25/25).');
+  }
+  const nextInvited = Array.from(new Set([...guild.invitedUids, req.uid])).slice(0, 50);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'guilds', guild.guildId), {
+    invitedUids: nextInvited,
+    updatedAt: serverTimestamp(),
+  });
+  batch.delete(doc(db, 'guilds', guild.guildId, 'join_requests', req.uid));
+  await batch.commit();
+}
+
+export async function rejectJoinRequest(guildId: string, reqUid: string): Promise<void> {
+  await deleteDoc(doc(db, 'guilds', guildId, 'join_requests', reqUid));
 }
 
 export async function leaveGuild(me: PlayerProfile, guild: GuildData): Promise<void> {

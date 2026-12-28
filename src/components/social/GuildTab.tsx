@@ -1,40 +1,54 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { LevelBadge } from '../LevelBadge';
 import { GlobalEventsConfig, isGuildMissionActive } from '../../game/events';
 import {
+  GUILD_JOIN_MODE_META,
   GUILD_ROLE_LABELS,
+  GuildJoinMode,
   GuildRole,
   HELP_REQUEST_LIMITS,
   HelpRequestCurrency,
+  checkGuildJoinEligibility,
   compressGuildLogoFile,
   getGuildLevelInfo,
   isGuildOfficer,
   isSameSenderAsPrevious,
   matchesGuildSearch,
 } from '../../game/guild';
+import { getAccountLevelInfo } from '../../game/levels';
 import { PlayerProfile } from '../../services/authService';
 import {
   ChatMessageItem,
   GuildData,
   GuildHelpRequest,
+  GuildJoinRequest,
   GuildMemberItem,
   GuildMissionProgress,
+  approveJoinRequest,
+  cancelJoinRequest,
   claimGuildMissionReward,
   claimHelpRequestPayout,
   createGuild,
   createGuildHelpRequest,
   donateToGuildHelpRequest,
   fetchAllGuilds,
+  fetchGuildMembersOnce,
+  invitePlayerToGuildByNinjaId,
   joinGuild,
   kickGuildMember,
   leaveGuild,
   markChatReadNow,
+  rejectJoinRequest,
+  requestJoinGuild,
   sendGuildMessage,
   setGuildMemberRole,
   subscribeGuildHelpRequests,
+  subscribeGuildJoinRequests,
   subscribeGuildMessages,
   subscribeGuildMissionProgress,
   transferGuildLeadership,
   updateGuildLogo,
+  updateGuildSettings,
 } from '../../services/socialService';
 import { GuildNameBadge } from '../GuildNameBadge';
 import { StyledNickname } from '../StyledNickname';
@@ -87,6 +101,21 @@ export const GuildTab: React.FC<GuildTabProps> = ({
   const [browseList, setBrowseList] = useState<GuildData[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [browsingOther, setBrowsingOther] = useState(false);
+
+  // Pre-join Guild Preview state
+  const [previewGuild, setPreviewGuild] = useState<GuildData | null>(null);
+  const [previewMembers, setPreviewMembers] = useState<GuildMemberItem[]>([]);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [requestedGuildIds, setRequestedGuildIds] = useState<string[]>([]);
+
+  // Officer Settings & Join Requests state
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingMode, setSettingMode] = useState<GuildJoinMode>(myGuild?.joinMode ?? 'open');
+  const [settingMinTrophies, setSettingMinTrophies] = useState<number>(myGuild?.minTrophies ?? 0);
+  const [settingMinLevel, setSettingMinLevel] = useState<number>(myGuild?.minLevel ?? 1);
+  const [inviteInput, setInviteInput] = useState('');
+  const [joinRequests, setJoinRequests] = useState<GuildJoinRequest[]>([]);
 
   // Create form state (5-char random alphanumeric tag assigned automatically, e.g. K87JH)
   const [name, setName] = useState('');
@@ -110,15 +139,19 @@ export const GuildTab: React.FC<GuildTabProps> = ({
   const createFileRef = useRef<HTMLInputElement | null>(null);
   const editFileRef = useRef<HTMLInputElement | null>(null);
 
+  const myAccountLevel = getAccountLevelInfo(profile.accountExp || 0).level;
   const activeMission =
     eventsConfig && isGuildMissionActive(eventsConfig, Date.now())
       ? eventsConfig.guildMission ?? null
       : null;
 
   useEffect(() => {
-    if (!myGuild) {
+    if (!myGuild || browsingOther) {
       void fetchAllGuilds().then(setBrowseList).catch(() => setBrowseList([]));
+    }
+    if (!myGuild) {
       setHelpRequests([]);
+      setJoinRequests([]);
       return;
     }
     const unsubMsgs = subscribeGuildMessages(myGuild.guildId, setMessages);
@@ -127,7 +160,14 @@ export const GuildTab: React.FC<GuildTabProps> = ({
       unsubMsgs();
       unsubHelp();
     };
-  }, [myGuild]);
+  }, [myGuild, browsingOther]);
+
+  useEffect(() => {
+    if (!myGuild) return;
+    setSettingMode(myGuild.joinMode ?? 'open');
+    setSettingMinTrophies(myGuild.minTrophies ?? 0);
+    setSettingMinLevel(myGuild.minLevel ?? 1);
+  }, [myGuild?.guildId, myGuild?.joinMode, myGuild?.minTrophies, myGuild?.minLevel]);
 
   useEffect(() => {
     if (!myGuild || !activeMission?.id) {
@@ -138,11 +178,11 @@ export const GuildTab: React.FC<GuildTabProps> = ({
   }, [myGuild, activeMission?.id]);
 
   useEffect(() => {
-    if (myGuild && subTab === 'chat') {
+    if (myGuild && subTab === 'chat' && !browsingOther) {
       const latestMs = messages.length > 0 ? messages[messages.length - 1].createdAtMs : Date.now();
       markChatReadNow(profile.uid, `guild_${myGuild.guildId}`, latestMs);
     }
-  }, [myGuild, subTab, messages, profile.uid]);
+  }, [myGuild, subTab, messages, profile.uid, browsingOther]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -157,6 +197,14 @@ export const GuildTab: React.FC<GuildTabProps> = ({
         ? 'co_leader'
         : 'member';
   const amOfficer = isGuildOfficer(myRole);
+
+  useEffect(() => {
+    if (!myGuild || !amOfficer) {
+      setJoinRequests([]);
+      return;
+    }
+    return subscribeGuildJoinRequests(myGuild.guildId, setJoinRequests);
+  }, [myGuild?.guildId, amOfficer]);
 
   const handlePickLogo = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -208,12 +256,124 @@ export const GuildTab: React.FC<GuildTabProps> = ({
 
   const handleJoin = async (g: GuildData) => {
     setErrorMsg('');
+    setInfoMsg('');
     setBusy(true);
     try {
       await joinGuild(profile, g);
+      setPreviewGuild(null);
+      setBrowsingOther(false);
       onGuildChanged(g.guildId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal bergabung guild.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenPreview = async (g: GuildData) => {
+    setPreviewGuild(g);
+    setPreviewMembers([]);
+    setPreviewLoading(true);
+    setErrorMsg('');
+    setInfoMsg('');
+    try {
+      const roster = await fetchGuildMembersOnce(g.guildId);
+      setPreviewMembers(roster);
+    } catch {
+      setPreviewMembers([]);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleRequestJoin = async (g: GuildData) => {
+    setErrorMsg('');
+    setInfoMsg('');
+    setBusy(true);
+    try {
+      await requestJoinGuild(profile, g);
+      setRequestedGuildIds((prev) => Array.from(new Set([...prev, g.guildId])));
+      setInfoMsg(`Permintaan gabung terkirim ke ${g.name}! Tunggu persetujuan Pemimpin/Wakil.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim permintaan.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelRequest = async (g: GuildData) => {
+    setErrorMsg('');
+    setBusy(true);
+    try {
+      await cancelJoinRequest(g.guildId, profile.uid);
+      setRequestedGuildIds((prev) => prev.filter((id) => id !== g.guildId));
+      setInfoMsg('Permintaan gabung dibatalkan.');
+    } catch {
+      setErrorMsg('Gagal membatalkan permintaan.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    if (!myGuild) return;
+    setErrorMsg('');
+    setInfoMsg('');
+    setBusy(true);
+    try {
+      await updateGuildSettings(myGuild.guildId, {
+        joinMode: settingMode,
+        minTrophies: settingMinTrophies,
+        minLevel: settingMinLevel,
+      });
+      setInfoMsg('Pengaturan guild tersimpan!');
+      setShowSettings(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInviteByNinjaId = async () => {
+    if (!myGuild || !inviteInput.trim()) return;
+    setErrorMsg('');
+    setInfoMsg('');
+    setBusy(true);
+    try {
+      const invitedName = await invitePlayerToGuildByNinjaId(myGuild, inviteInput);
+      setInviteInput('');
+      setInfoMsg(`Undangan guild terkirim ke ${invitedName}!`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengundang pemain.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApproveRequest = async (req: GuildJoinRequest) => {
+    if (!myGuild) return;
+    setErrorMsg('');
+    setInfoMsg('');
+    setBusy(true);
+    try {
+      await approveJoinRequest(myGuild, req);
+      setInfoMsg(`${req.name} disetujui! Ia kini bisa langsung klik GABUNG ke guild.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyetujui.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRejectRequest = async (req: GuildJoinRequest) => {
+    if (!myGuild) return;
+    setErrorMsg('');
+    setBusy(true);
+    try {
+      await rejectJoinRequest(myGuild.guildId, req.uid);
+    } catch {
+      setErrorMsg('Gagal menolak permintaan.');
     } finally {
       setBusy(false);
     }
@@ -331,9 +491,9 @@ export const GuildTab: React.FC<GuildTabProps> = ({
     }
   };
 
-  // No Guild yet -> Create or Browse
-  if (!myGuild) {
-    if (showCreate) {
+  // Browse / Preview Mode (works both when guild-less AND when inspecting other guilds while already joined!)
+  if (!myGuild || browsingOther) {
+    if (showCreate && !myGuild) {
       return (
         <form onSubmit={handleCreate} className="flex flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
           <div className="flex items-center justify-between">
@@ -405,20 +565,215 @@ export const GuildTab: React.FC<GuildTabProps> = ({
       );
     }
 
+    // Detailed Preview View before joining (or peeking from another guild)
+    if (previewGuild) {
+      const pLv = getGuildLevelInfo(previewGuild.exp);
+      const modeMeta = GUILD_JOIN_MODE_META[previewGuild.joinMode];
+      const isInvited = previewGuild.invitedUids.includes(profile.uid);
+      const isOwn = myGuild?.guildId === previewGuild.guildId;
+      const elig = checkGuildJoinEligibility(
+        previewGuild,
+        { trophies: profile.trophies, level: myAccountLevel, alreadyInGuild: Boolean(myGuild) },
+        isInvited
+      );
+      const hasRequested = requestedGuildIds.includes(previewGuild.guildId);
+
+      return (
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+          <div className="flex shrink-0 items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewGuild(null);
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              className="cursor-pointer border border-[#d4a359]/60 bg-[#24173b] px-2.5 py-1 text-[10px] font-bold text-[#ffd43b]"
+            >
+              ← Kembali ke Daftar
+            </button>
+            <span
+              className="rounded border px-2 py-0.5 text-[9px] font-extrabold uppercase"
+              style={{
+                color: modeMeta.color,
+                backgroundColor: modeMeta.bg,
+                borderColor: modeMeta.border,
+              }}
+            >
+              {isInvited ? '★ Diundang' : modeMeta.label}
+            </span>
+          </div>
+
+          <div className="shrink-0 space-y-2 border-2 border-[#d4a359] bg-[#1a112a] p-3">
+            <div className="flex items-start gap-2.5">
+              <GuildLogoThumb logo={previewGuild.logoDataUrl} tag={previewGuild.tag} />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <GuildNameBadge
+                  name={previewGuild.name}
+                  level={pLv.level}
+                  tag={previewGuild.tag}
+                  className="text-sm font-bold"
+                />
+                <div className="text-[10px] text-[#cbb9d9]">
+                  {previewGuild.memberCount}/25 anggota · M{previewGuild.wins}/K{previewGuild.losses}
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-0.5 text-[9px] font-bold">
+                  <span className="rounded border border-[#ffd43b]/40 bg-[#2c2110] px-1.5 py-0.5 text-[#ffd43b]">
+                    Min. {previewGuild.minTrophies} Trofi
+                  </span>
+                  <span className="rounded border border-[#63e6be]/40 bg-[#0e2d24] px-1.5 py-0.5 text-[#63e6be]">
+                    Min. Lv.{previewGuild.minLevel}
+                  </span>
+                </div>
+              </div>
+            </div>
+            {previewGuild.description && (
+              <p className="border-t border-white/10 pt-1.5 text-[11px] text-[#e8ddf2]">
+                {previewGuild.description}
+              </p>
+            )}
+          </div>
+
+          {infoMsg && <p className="shrink-0 text-xs font-semibold text-[#8ce99a]">{infoMsg}</p>}
+          {errorMsg && <p className="shrink-0 text-xs font-semibold text-[#ff8787]">{errorMsg}</p>}
+
+          <div className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-[#d4a359]">
+            Daftar Anggota ({previewLoading ? '...' : previewMembers.length})
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto space-y-1.5 pr-0.5">
+            {previewLoading ? (
+              <div className="py-8 text-center text-xs text-[#a795b8]">Memuat anggota...</div>
+            ) : previewMembers.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#a795b8]">Data anggota belum tersedia.</div>
+            ) : (
+              previewMembers.map((m) => (
+                <div
+                  key={m.uid}
+                  className="flex items-center justify-between gap-2 border-2 border-[#3b242e] bg-[#181124] px-2.5 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onInspectPlayer?.({ uid: m.uid })}
+                        className="truncate text-xs font-bold text-[#fff9e6] hover:text-[#ffd43b] hover:underline cursor-pointer text-left"
+                      >
+                        <StyledNickname
+                          name={m.name}
+                          nickStyleId={m.nickStyle}
+                          isGameMaster={m.isGameMaster}
+                          className="font-bold"
+                          wingClassName="h-3 w-3.5"
+                        />
+                      </button>
+                      <LevelBadge level={m.level ?? 1} size="xs" />
+                    </div>
+                    <div
+                      className={`text-[10px] font-semibold ${
+                        m.role === 'leader'
+                          ? 'text-[#ffd43b]'
+                          : m.role === 'co_leader'
+                            ? 'text-[#74c0fc]'
+                            : 'text-[#a795b8]'
+                      }`}
+                    >
+                      {GUILD_ROLE_LABELS[m.role]} · {m.trophies} trofi ·{' '}
+                      <span className="text-[#63e6be]">{m.donationCount ?? 0} donasi</span>
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 origin-right scale-[0.75]">
+                    <TitleCrestBadge
+                      trophies={m.trophies}
+                      isGameMaster={m.isGameMaster}
+                      specialTitle={m.specialTitle ?? null}
+                      compact
+                      showTrophies={false}
+                    />
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Join / Request / Read-only Footer */}
+          <div className="shrink-0 pt-1">
+            {isOwn ? (
+              <div className="border border-[#40c057]/50 bg-[#122e20] py-2 text-center text-[11px] font-bold text-[#8ce99a]">
+                Ini adalah guild-mu saat ini
+              </div>
+            ) : myGuild ? (
+              <div className="border border-white/15 bg-[#1a112a] py-2 text-center text-[11px] text-[#b8a5cc]">
+                Mode lihat-lihat — kamu sudah tergabung di guild lain.
+              </div>
+            ) : hasRequested ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleCancelRequest(previewGuild)}
+                className="w-full cursor-pointer border border-[#ffd43b]/60 bg-[#3a2a10] py-2.5 text-xs font-bold text-[#ffe066]"
+              >
+                Batalkan Permintaan Gabung
+              </button>
+            ) : elig.canJoinDirectly ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleJoin(previewGuild)}
+                className="pixel-btn font-pixel w-full cursor-pointer bg-[#2b8a3e] py-2.5 text-[11px] text-white"
+              >
+                {busy ? 'BERGABUNG...' : isInvited ? 'GABUNG GUILD (DIUNDANG)' : 'GABUNG GUILD'}
+              </button>
+            ) : elig.canRequestJoin ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRequestJoin(previewGuild)}
+                className="pixel-btn font-pixel w-full cursor-pointer bg-[#fab005] py-2.5 text-[10px] text-[#1a0b24]"
+              >
+                {busy ? 'MENGIRIM...' : 'AJUKAN GABUNG (KHUSUS UNDANGAN)'}
+              </button>
+            ) : (
+              <div className="border border-[#ff8787]/40 bg-[#361116] py-2 text-center text-[11px] font-bold text-[#ffc9c9]">
+                {elig.reason || 'Tidak memenuhi syarat bergabung.'}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     const filteredGuilds = browseList.filter((g) => matchesGuildSearch(g, searchQuery));
 
     return (
       <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
-        <button
-          type="button"
-          onClick={() => {
-            setErrorMsg('');
-            setShowCreate(true);
-          }}
-          className="pixel-btn font-pixel w-full shrink-0 cursor-pointer bg-[#d93829] py-2.5 text-[11px] text-white"
-        >
-          + BUAT GUILD SENDIRI
-        </button>
+        {myGuild ? (
+          <div className="flex shrink-0 items-center justify-between gap-2 border border-[#d4a359]/40 bg-[#1f1333] px-3 py-2">
+            <span className="text-[10px] text-[#e5dbff]">
+              Mode lihat-lihat guild lain
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setBrowsingOther(false);
+                setPreviewGuild(null);
+              }}
+              className="cursor-pointer rounded bg-[#2b8a3e] px-2.5 py-1 text-[10px] font-bold text-white"
+            >
+              ← Guildku
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMsg('');
+              setShowCreate(true);
+            }}
+            className="pixel-btn font-pixel w-full shrink-0 cursor-pointer bg-[#d93829] py-2.5 text-[11px] text-white"
+          >
+            + BUAT GUILD SENDIRI
+          </button>
+        )}
 
         <input
           type="text"
@@ -429,10 +784,11 @@ export const GuildTab: React.FC<GuildTabProps> = ({
           className="shrink-0 border-2 border-[#d4a359] bg-[#160f24] px-3 py-2 text-xs text-[#fff9e6] placeholder:text-[#6f5d80] focus:border-[#ffd43b] focus:outline-none"
         />
 
+        {infoMsg && <p className="text-xs font-semibold text-[#8ce99a]">{infoMsg}</p>}
         {errorMsg && <p className="text-xs font-semibold text-[#ff8787]">{errorMsg}</p>}
 
         <div className="text-[10px] font-bold uppercase tracking-wider text-[#d4a359]">
-          Daftar Guild ({filteredGuilds.length})
+          Daftar Guild ({filteredGuilds.length}) · Ketuk untuk lihat anggota
         </div>
         {filteredGuilds.length === 0 ? (
           <div className="border-2 border-[#3b242e] bg-[#160f24]/80 py-6 text-center text-xs text-[#a795b8]">
@@ -444,10 +800,14 @@ export const GuildTab: React.FC<GuildTabProps> = ({
           <div className="flex flex-col gap-2">
             {filteredGuilds.map((g) => {
               const lv = getGuildLevelInfo(g.exp);
+              const modeMeta = GUILD_JOIN_MODE_META[g.joinMode];
+              const isInvited = g.invitedUids.includes(profile.uid);
               return (
-                <div
+                <button
                   key={g.guildId}
-                  className="flex items-center justify-between gap-2.5 border-2 border-[#3b242e] bg-[#181124] p-2.5"
+                  type="button"
+                  onClick={() => void handleOpenPreview(g)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2.5 border-2 border-[#3b242e] bg-[#181124] p-2.5 text-left transition-colors hover:border-[#ffd43b]"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <GuildLogoThumb logo={g.logoDataUrl} tag={g.tag} size="sm" />
@@ -458,20 +818,32 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                         tag={g.tag}
                         className="text-xs font-bold"
                       />
-                      <div className="text-[10px] text-[#cbb9d9]">
-                        {g.memberCount}/25 · M{g.wins}/K{g.losses}
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#cbb9d9]">
+                        <span>
+                          {g.memberCount}/25 · M{g.wins}/K{g.losses}
+                        </span>
+                        {(g.minTrophies > 0 || g.minLevel > 1) && (
+                          <span className="text-[#ffd43b]">
+                            · Min {g.minTrophies}🏆 Lv.{g.minLevel}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleJoin(g)}
-                    className="pixel-btn cursor-pointer bg-[#2b8a3e] px-3 py-1.5 text-[10px] font-bold text-white shrink-0"
-                  >
-                    GABUNG
-                  </button>
-                </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span
+                      className="rounded border px-1.5 py-0.5 text-[8px] font-extrabold uppercase"
+                      style={{
+                        color: isInvited ? '#ffd43b' : modeMeta.color,
+                        backgroundColor: isInvited ? 'rgba(72,50,12,0.75)' : modeMeta.bg,
+                        borderColor: isInvited ? '#ffd43b' : modeMeta.border,
+                      }}
+                    >
+                      {isInvited ? '★ Diundang' : modeMeta.shortLabel}
+                    </span>
+                    <span className="text-[9px] font-bold text-[#a795b8]">Lihat →</span>
+                  </div>
+                </button>
               );
             })}
           </div>
@@ -518,31 +890,140 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                 tag={myGuild.tag}
                 className="text-sm font-bold"
               />
-              <div className="text-[10px] text-[#cbb9d9]">
-                {GUILD_ROLE_LABELS[myRole]} · {myGuild.memberCount}/25 anggota · M{myGuild.wins}/K{myGuild.losses}
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#cbb9d9]">
+                <span>
+                  {GUILD_ROLE_LABELS[myRole]} · {myGuild.memberCount}/25 · M{myGuild.wins}/K{myGuild.losses}
+                </span>
+                <span
+                  className="rounded border px-1 py-0.5 text-[8px] font-bold uppercase leading-none"
+                  style={{
+                    color: GUILD_JOIN_MODE_META[myGuild.joinMode].color,
+                    borderColor: GUILD_JOIN_MODE_META[myGuild.joinMode].border,
+                    backgroundColor: GUILD_JOIN_MODE_META[myGuild.joinMode].bg,
+                  }}
+                >
+                  {GUILD_JOIN_MODE_META[myGuild.joinMode].shortLabel}
+                </span>
               </div>
             </div>
           </div>
 
-          {amOfficer && (
-            <>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewGuild(null);
+                setBrowsingOther(true);
+              }}
+              className="cursor-pointer border border-[#74c0fc]/60 bg-[#18233a] px-2 py-0.5 text-[9px] font-bold text-[#a5d8ff]"
+            >
+              Cari Guild
+            </button>
+            {amOfficer && (
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSettings((v) => !v)}
+                  className="cursor-pointer border border-[#d4a359] bg-[#2a213d] px-2 py-0.5 text-[9px] font-bold text-[#ffd43b]"
+                >
+                  {showSettings ? 'Tutup' : 'Atur'}
+                </button>
+                <input
+                  ref={editFileRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handlePickLogo(e, 'edit')}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => editFileRef.current?.click()}
+                  className="cursor-pointer border border-[#d4a359]/60 bg-[#2a213d] px-2 py-0.5 text-[9px] font-bold text-[#e5dbff]"
+                >
+                  Logo
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Inline Officer Settings Panel */}
+        {amOfficer && showSettings && (
+          <div className="space-y-2 border-t border-[#d4a359]/30 pt-2">
+            <div className="grid grid-cols-3 gap-1">
+              {(['open', 'invite_only', 'closed'] as GuildJoinMode[]).map((mode) => {
+                const m = GUILD_JOIN_MODE_META[mode];
+                const active = settingMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setSettingMode(mode)}
+                    className={`cursor-pointer border py-1 text-[9px] font-bold ${
+                      active
+                        ? 'border-[#ffd43b] bg-[#36270e] text-[#ffd43b]'
+                        : 'border-white/15 bg-[#120b1c] text-[#cbb9d9]'
+                    }`}
+                  >
+                    {m.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+              <label className="space-y-0.5">
+                <span className="text-[#cbb9d9]">Min. Trofi</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  value={settingMinTrophies}
+                  onChange={(e) => setSettingMinTrophies(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full border border-[#d4a359]/50 bg-[#120b1c] px-2 py-1 text-xs text-white"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[#cbb9d9]">Min. Level</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={settingMinLevel}
+                  onChange={(e) =>
+                    setSettingMinLevel(Math.max(1, Math.min(100, Number(e.target.value) || 1)))
+                  }
+                  className="w-full border border-[#d4a359]/50 bg-[#120b1c] px-2 py-1 text-xs text-white"
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleSaveSettings()}
+              className="w-full cursor-pointer bg-[#2b8a3e] py-1.5 text-[10px] font-bold text-white"
+            >
+              Simpan Pengaturan Masuk
+            </button>
+            <div className="flex gap-1.5 border-t border-white/10 pt-2">
               <input
-                ref={editFileRef}
-                type="file"
-                accept="image/*"
-                onChange={(e) => void handlePickLogo(e, 'edit')}
-                className="hidden"
+                type="text"
+                maxLength={16}
+                value={inviteInput}
+                onChange={(e) => setInviteInput(e.target.value)}
+                placeholder="Undang via ID Ninja..."
+                className="min-w-0 flex-1 border border-[#74c0fc]/50 bg-[#120b1c] px-2 py-1 text-[10px] text-white placeholder:text-[#6f5d80]"
               />
               <button
                 type="button"
-                onClick={() => editFileRef.current?.click()}
-                className="cursor-pointer border border-[#d4a359] bg-[#2a213d] px-2 py-1 text-[10px] font-bold text-[#ffd43b] shrink-0"
+                disabled={busy}
+                onClick={() => void handleInviteByNinjaId()}
+                className="cursor-pointer bg-[#1971c2] px-2.5 py-1 text-[10px] font-bold text-white shrink-0"
               >
-                Ganti Logo
+                Undang
               </button>
-            </>
-          )}
-        </div>
+            </div>
+          </div>
+        )}
 
         {/* EXP / Level Bar */}
         <div className="flex flex-col gap-1">
@@ -636,7 +1117,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
             subTab === 'members' ? 'bg-[#d93829] text-white' : 'text-[#cbb9d9]'
           }`}
         >
-          Anggota ({members.length})
+          Anggota ({members.length}){amOfficer && joinRequests.length > 0 ? ` · +${joinRequests.length}` : ''}
         </button>
       </div>
 
@@ -917,6 +1398,46 @@ export const GuildTab: React.FC<GuildTabProps> = ({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5">
+          {amOfficer && joinRequests.length > 0 && (
+            <div className="mb-1 space-y-1.5 border-2 border-[#fab005]/70 bg-[#2c210e] p-2">
+              <div className="text-[9px] font-extrabold uppercase tracking-wider text-[#ffd43b]">
+                Permintaan Gabung ({joinRequests.length})
+              </div>
+              {joinRequests.map((req) => (
+                <div
+                  key={req.uid}
+                  className="flex items-center justify-between gap-2 border border-white/10 bg-[#181124] px-2 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] font-bold text-[#fff9e6]">{req.name}</div>
+                    <div className="flex items-center gap-1.5 text-[9px] text-[#cbb9d9]">
+                      <LevelBadge level={req.level} size="xs" />
+                      <span>· {req.trophies} trofi</span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleApproveRequest(req)}
+                      className="cursor-pointer bg-[#2b8a3e] px-2 py-1 text-[9px] font-bold text-white"
+                    >
+                      Terima
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRejectRequest(req)}
+                      className="cursor-pointer bg-[#5c222e] px-2 py-1 text-[9px] font-bold text-[#ffc9c9]"
+                    >
+                      Tolak
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {members.map((m) => (
             <div
               key={m.uid}
@@ -937,6 +1458,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                       wingClassName="h-3 w-3.5"
                     />
                   </button>
+                  <LevelBadge level={m.level ?? 1} size="xs" />
                   <span className="inline-flex origin-left scale-[0.75]">
                     <TitleCrestBadge
                       trophies={m.trophies}
