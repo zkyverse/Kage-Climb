@@ -428,7 +428,7 @@ export async function deleteNews(newsId: string): Promise<void> {
 }
 
 // ============================================================
-// GM COSMETIC SPECIAL TITLES (V.I.P, Chairman, CEO)
+// GM COSMETIC SPECIAL TITLES (V.I.P, Chairman, Executive)
 // ============================================================
 
 export function subscribeSpecialTitles(cb: (records: SpecialTitleRecord[]) => void): () => void {
@@ -664,6 +664,18 @@ export async function appointCoGmByNinjaId(
     appointedByUid: actorUid,
     appointedAt: serverTimestamp(),
   });
+  await Promise.all([
+    setDoc(doc(db, 'special_titles', targetUid), {
+      uid: targetUid,
+      username,
+      title: 'executive',
+      assignedAt: serverTimestamp(),
+    }),
+    updateDoc(doc(db, 'users', targetUid, 'public', 'profile'), {
+      specialTitle: 'executive',
+      updatedAt: serverTimestamp(),
+    }).catch(() => undefined),
+  ]);
 
   return {
     uid: targetUid,
@@ -676,6 +688,20 @@ export async function appointCoGmByNinjaId(
 
 export async function revokeCoGm(targetUid: string): Promise<void> {
   await deleteDoc(doc(db, 'co_gms', targetUid));
+  try {
+    const titleSnap = await getDoc(doc(db, 'special_titles', targetUid));
+    if (titleSnap.exists() && titleSnap.data()?.title === 'executive') {
+      await Promise.all([
+        deleteDoc(doc(db, 'special_titles', targetUid)),
+        updateDoc(doc(db, 'users', targetUid, 'public', 'profile'), {
+          specialTitle: null,
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined),
+      ]);
+    }
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function gmResetPlayerScoresByNinjaId(rawNinjaId: string): Promise<string> {
@@ -1344,14 +1370,15 @@ export async function addWalletCurrency(
 export async function buyNinjaSkin(
   profile: PlayerProfile,
   skin: NinjaSkinDef,
-  pricingOverrides?: Record<string, SkinPriceOverride> | null
+  pricingOverrides?: Record<string, SkinPriceOverride> | null,
+  isExecutive = false
 ): Promise<Partial<PlayerProfile>> {
   const accountLevel = profile.accountLevel ?? getAccountLevelInfo(profile.accountExp || 0).level;
   if (skin.gmOnly && !profile.isGameMaster) {
     throw new Error('Skin ini eksklusif hanya untuk Game Master.');
   }
-  if (isSkinUnlocked(skin.id, profile.ownedSkins, profile.isGameMaster, accountLevel)) {
-    return equipNinjaSkin(profile, skin.id);
+  if (isSkinUnlocked(skin.id, profile.ownedSkins, profile.isGameMaster, accountLevel, isExecutive)) {
+    return equipNinjaSkin(profile, skin.id, isExecutive);
   }
   if (skin.unlockLevel && skin.unlockLevel > 0) {
     throw new Error(`Skin ini terbuka otomatis saat mencapai Level ${skin.unlockLevel}.`);
@@ -1410,11 +1437,12 @@ export async function buyNinjaSkin(
 
 export async function equipNinjaSkin(
   profile: PlayerProfile,
-  skinId: NinjaSkinId
+  skinId: NinjaSkinId,
+  isExecutive = false
 ): Promise<Partial<PlayerProfile>> {
   const skin = getNinjaSkin(skinId);
   const accountLevel = profile.accountLevel ?? getAccountLevelInfo(profile.accountExp || 0).level;
-  if (!isSkinUnlocked(skin.id, profile.ownedSkins, profile.isGameMaster, accountLevel)) {
+  if (!isSkinUnlocked(skin.id, profile.ownedSkins, profile.isGameMaster, accountLevel, isExecutive)) {
     throw new Error('Skin belum dimiliki.');
   }
   await updateDoc(doc(db, 'users', profile.uid, 'public', 'profile'), {
@@ -1694,11 +1722,12 @@ export async function claimIncomingGift(
 
 export async function buyNickStyle(
   profile: PlayerProfile,
-  style: NickStyleDef
+  style: NickStyleDef,
+  isExecutive = false
 ): Promise<Partial<PlayerProfile>> {
   const owned = profile.ownedNickStyles ?? ['default'];
-  if (isNickStyleUnlocked(style.id, owned, profile.isGameMaster)) {
-    return equipNickStyle(profile, style.id);
+  if (isNickStyleUnlocked(style.id, owned, profile.isGameMaster, isExecutive)) {
+    return equipNickStyle(profile, style.id, isExecutive);
   }
   if (style.currency === 'idr') {
     throw new Error('Gaya nama ini dibeli melalui QRIS.');
@@ -1720,11 +1749,12 @@ export async function buyNickStyle(
 
 export async function equipNickStyle(
   profile: PlayerProfile,
-  styleId: string
+  styleId: string,
+  isExecutive = false
 ): Promise<Partial<PlayerProfile>> {
   const def = getNickStyleDef(styleId);
   const owned = profile.ownedNickStyles ?? ['default'];
-  if (!isNickStyleUnlocked(def.id, owned, profile.isGameMaster)) {
+  if (!isNickStyleUnlocked(def.id, owned, profile.isGameMaster, isExecutive)) {
     throw new Error('Gaya nama belum dimiliki.');
   }
   await updateDoc(doc(db, 'users', profile.uid, 'public', 'profile'), {

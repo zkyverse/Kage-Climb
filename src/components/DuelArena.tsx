@@ -63,6 +63,7 @@ interface DuelArenaProps {
   }) => void;
   onDuelComplete?: (winnerUid: string, room: DuelRoomData) => void;
   warLabel?: string;
+  isCoGm?: boolean;
   onLeave: () => void;
 }
 
@@ -156,13 +157,14 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   soulActive = false,
   seasonalTheme,
   isGuildWar = false,
+  isCoGm = false,
   onTrophiesUpdated,
   onWalletUpdated,
   onDuelComplete,
   warLabel,
   onLeave,
 }) => {
-  const effectiveIsGuildWar = Boolean(isGuildWar || onDuelComplete);
+  const effectiveIsGuildWar = Boolean(isGuildWar);
   const myUid = profile.uid;
   const myName = profile.username;
   const mySkinRef = useRef(profile.equippedSkin ?? 'default');
@@ -1237,7 +1239,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
                 <EmotePickerPopup
                   open={emoteOpen}
                   ownedEmotes={profile.ownedEmotes ?? ['wave']}
-                  isGameMaster={profile.isGameMaster}
+                  isGameMaster={Boolean(profile.isGameMaster || isCoGm)}
                   compact
                   onSelect={handleTriggerEmote}
                   onClose={() => setEmoteOpen(false)}

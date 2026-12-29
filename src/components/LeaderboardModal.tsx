@@ -26,7 +26,7 @@ function resolveTitleProps(entry: {
     return { trophies: entry.trophies ?? 0, isGameMaster: false, specialTitle: entry.specialTitle };
   }
   const label = entry.title?.trim();
-  if (label === 'CEO') return { trophies: entry.trophies ?? 0, isGameMaster: false, specialTitle: 'ceo' };
+  if (label === 'Executive') return { trophies: entry.trophies ?? 0, isGameMaster: false, specialTitle: 'executive' };
   if (label === 'Chairman') return { trophies: entry.trophies ?? 0, isGameMaster: false, specialTitle: 'chairman' };
   if (label === 'V.I.P') return { trophies: entry.trophies ?? 0, isGameMaster: false, specialTitle: 'vip' };
   if (typeof entry.trophies === 'number') {

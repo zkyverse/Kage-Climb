@@ -286,7 +286,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               <EmotePickerPopup
                 open={emoteOpen}
                 ownedEmotes={profile?.ownedEmotes ?? ['wave']}
-                isGameMaster={Boolean(profile?.isGameMaster)}
+                isGameMaster={Boolean(profile?.isGameMaster || isCoGm)}
                 compact
                 onSelect={(id) => onTriggerEmote(id)}
                 onRequestBuy={onBuyEmote}
@@ -337,7 +337,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <TitleCrestBadge
               trophies={profile.trophies}
               isGameMaster={profile.isGameMaster}
-              specialTitle={profile.specialTitle}
+              specialTitle={profile.specialTitle ?? (isCoGm ? 'executive' : null)}
               compact
             />
           </button>

@@ -18,6 +18,7 @@ import {
   getAllSkins,
   getEffectiveBundles,
   getNinjaSkin,
+  isSkinLimitedOffer,
   isSkinUnlocked,
   resolveBundlePricing,
   resolveSkinPricing,
@@ -38,6 +39,7 @@ import { StyledNickname } from './StyledNickname';
 
 interface ShopModalProps {
   profile: PlayerProfile | null;
+  isCoGm?: boolean;
   customSkins?: NinjaSkinDef[];
   myQrisOrders?: QrisOrderDoc[];
   skinPricing?: Record<string, SkinPriceOverride> | null;
@@ -59,7 +61,8 @@ const SkinPreviewCanvas: React.FC<{
   active: boolean;
   emoteId?: EmoteId;
   sizeClass?: string;
-}> = ({ skinId, active, emoteId, sizeClass = 'h-[72px] w-[72px]' }) => {
+  animated?: boolean;
+}> = ({ skinId, active, emoteId, sizeClass = 'h-[72px] w-[72px]', animated = true }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -68,9 +71,7 @@ const SkinPreviewCanvas: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let rafId = 0;
-    const render = (ts: number) => {
-      const t = ts / 1000;
+    const drawFrame = (t: number) => {
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -89,15 +90,24 @@ const SkinPreviewCanvas: React.FC<{
         false,
         t,
         skinId,
-        emoteId ? { id: emoteId, progress: (t * 0.45) % 1 } : null
+        animated && emoteId ? { id: emoteId, progress: (t * 0.45) % 1 } : null
       );
+    };
 
+    if (!animated) {
+      drawFrame(0);
+      return;
+    }
+
+    let rafId = 0;
+    const render = (ts: number) => {
+      drawFrame(ts / 1000);
       rafId = requestAnimationFrame(render);
     };
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, [skinId, active, emoteId]);
+  }, [skinId, active, emoteId, animated]);
 
   return (
     <canvas
@@ -122,6 +132,7 @@ function currencyColor(currency: NinjaSkinDef['currency']): string {
 
 export const ShopModal: React.FC<ShopModalProps> = ({
   profile,
+  isCoGm = false,
   myQrisOrders = [],
   skinPricing = null,
   shopBundles = null,
@@ -156,22 +167,38 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   const equippedSkin: NinjaSkinId = profile?.equippedSkin ?? 'default';
   const equippedNickStyle = profile?.equippedNickStyle ?? 'default';
   const isGM = Boolean(profile?.isGameMaster);
+  const isExecutive = !isGM && Boolean(isCoGm);
+  const hasShopAllAccess = isGM || isExecutive;
 
   const allSkins = getAllSkins(false, isGM);
   const gmExclusiveSkin = isGM ? allSkins.find((s) => s.gmOnly) ?? null : null;
   const activeBundles = getEffectiveBundles(shopBundles, false);
 
-  const catalogSkins = allSkins.filter((s) => {
-    if (s.gmOnly) return false;
+  const isLimitedQrisSkin = (s: NinjaSkinDef) =>
+    isSkinLimitedOffer(s, skinPricing) && resolveSkinPricing(s, skinPricing).currency === 'idr';
+
+  const limitedOfferSkins = allSkins.filter((s) => {
+    if (s.gmOnly || !isLimitedQrisSkin(s)) return false;
     const pricing = resolveSkinPricing(s, skinPricing);
     const alreadyOwned =
       ownedSkins.includes(s.id) ||
       equippedSkin === s.id ||
       Boolean(s.unlockLevel && accountLevel >= s.unlockLevel);
-    if (!pricing.active && !alreadyOwned && !isGM) return false;
+    if (!pricing.active && !alreadyOwned && !hasShopAllAccess) return false;
+    return true;
+  });
+
+  const catalogSkins = allSkins.filter((s) => {
+    if (s.gmOnly || isLimitedQrisSkin(s)) return false;
+    const pricing = resolveSkinPricing(s, skinPricing);
+    const alreadyOwned =
+      ownedSkins.includes(s.id) ||
+      equippedSkin === s.id ||
+      Boolean(s.unlockLevel && accountLevel >= s.unlockLevel);
+    if (!pricing.active && !alreadyOwned && !hasShopAllAccess) return false;
     // Soul skins stay visible permanently even when Soul Event is turned off.
-    if (pricing.currency === 'snowflakes' && !snowActive && !alreadyOwned && !isGM) return false;
-    if (pricing.currency === 'event_tokens' && !seasonalActive && !alreadyOwned && !isGM) return false;
+    if (pricing.currency === 'snowflakes' && !snowActive && !alreadyOwned && !hasShopAllAccess) return false;
+    if (pricing.currency === 'event_tokens' && !seasonalActive && !alreadyOwned && !hasShopAllAccess) return false;
     return true;
   });
 
@@ -202,7 +229,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
       onRequireLogin();
       return;
     }
-    const unlocked = isSkinUnlocked(skin.id, ownedSkins, isGM, accountLevel);
+    const unlocked = isSkinUnlocked(skin.id, ownedSkins, isGM, accountLevel, isExecutive);
     if (!unlocked && skin.unlockLevel && skin.unlockLevel > 0) {
       setFeedback({
         type: 'err',
@@ -233,11 +260,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     setBusyId(skin.id);
     try {
       if (unlocked) {
-        const patch = await equipNinjaSkin(profile, skin.id);
+        const patch = await equipNinjaSkin(profile, skin.id, isExecutive);
         onProfilePatched(patch);
         setFeedback({ type: 'ok', text: `Skin ${skin.name} dipakai!` });
       } else {
-        const patch = await buyNinjaSkin(profile, skin, skinPricing);
+        const patch = await buyNinjaSkin(profile, skin, skinPricing, isExecutive);
         onProfilePatched(patch);
         setFeedback({ type: 'ok', text: `Berhasil membeli & memakai ${skin.name}!` });
       }
@@ -290,7 +317,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
       onRequireLogin();
       return;
     }
-    const unlocked = isNickStyleUnlocked(style.id, ownedNickStyles, isGM);
+    const unlocked = isNickStyleUnlocked(style.id, ownedNickStyles, isGM, isExecutive);
     if (!unlocked && style.currency === 'idr') {
       handleQrisTrigger({
         itemType: 'nick_style',
@@ -314,11 +341,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     setBusyId(`ns_${style.id}`);
     try {
       if (unlocked) {
-        const patch = await equipNickStyle(profile, style.id);
+        const patch = await equipNickStyle(profile, style.id, isExecutive);
         onProfilePatched(patch);
         setFeedback({ type: 'ok', text: `Gaya nama "${style.name}" dipakai!` });
       } else {
-        const patch = await buyNickStyle(profile, style);
+        const patch = await buyNickStyle(profile, style, isExecutive);
         onProfilePatched(patch);
         setFeedback({ type: 'ok', text: `Berhasil membeli & memakai "${style.name}"!` });
       }
@@ -392,7 +419,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   : 'text-[#cbb9d9] hover:text-white'
               }`}
             >
-              SKIN ({catalogSkins.length})
+              SKIN ({limitedOfferSkins.length + catalogSkins.length})
             </button>
             <button
               type="button"
@@ -505,6 +532,218 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 </div>
               )}
 
+              {/* Limited-Offer Standalone Spotlight (e.g. Panda Gemoy — Skin Only, No Emote) */}
+              {limitedOfferSkins.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-pixel text-[9px] sm:text-[10px] text-[#ff87b2]">
+                      ♥ PENAWARAN TERBATAS
+                    </span>
+                    <span className="text-[10px] font-bold text-[#ffc2d7]">
+                      Kostum Spesial Eksklusif
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5">
+                    {limitedOfferSkins.map((skin) => {
+                      const unlocked = isSkinUnlocked(skin.id, ownedSkins, isGM, accountLevel, isExecutive);
+                      const equipped = equippedSkin === skin.id;
+                      const pricing = resolveSkinPricing(skin, skinPricing);
+                      const isIdr = pricing.currency === 'idr';
+                      const pendingQris =
+                        isIdr &&
+                        myQrisOrders.some(
+                          (o) =>
+                            o.status === 'pending' &&
+                            !o.isGift &&
+                            o.itemType === 'skin' &&
+                            o.itemId === skin.id
+                        );
+                      const isPanda = skin.specialFeature === 'panda_gemoy';
+
+                      return (
+                        <div
+                          key={skin.id}
+                          className={`relative overflow-hidden border-2 p-3 ${
+                            isPanda
+                              ? 'border-[#ff87b2] bg-gradient-to-br from-[#521a39] via-[#341434] to-[#20102c] shadow-[0_0_26px_rgba(255,107,157,0.28)]'
+                              : 'border-[#ffd43b] bg-gradient-to-br from-[#341428] via-[#221235] to-[#131d2e]'
+                          }`}
+                        >
+                          {/* Floating subtle background hearts decoration for Panda Gemoy */}
+                          {isPanda && (
+                            <div
+                              className="pointer-events-none select-none opacity-30"
+                              aria-hidden="true"
+                            >
+                              <span className="absolute right-3 top-2 text-lg text-[#ff87b2]">♥</span>
+                              <span className="absolute right-11 top-6 text-xs text-[#ffc2d7]">♥</span>
+                              <span className="absolute bottom-2 right-5 text-sm text-[#ff4d6d]">♥</span>
+                              <span className="absolute right-16 top-2 text-[10px] text-[#ffc2d7]">♥</span>
+                            </div>
+                          )}
+
+                          <div className="relative z-10 mb-2 flex items-center justify-between gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-pixel bg-[#ff6b9d] px-1.5 py-0.5 text-[7px] text-[#1a0918]">
+                                {pricing.limitedBadge || skin.yearBadge || 'LIMITED'}
+                              </span>
+                              <span className="font-pixel text-[7px] text-[#ffc2d7]">
+                                {isIdr ? 'PAKET SPESIAL · QRIS' : skin.rarityLabel.toUpperCase()}
+                              </span>
+                            </div>
+                            {pricing.hasDiscount && !unlocked && (
+                              <span className="font-pixel bg-[#e03131] px-1.5 py-0.5 text-[7px] text-white">
+                                DISKON {pricing.discountPercent}%
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="relative z-10 flex items-center gap-3">
+                            <div className="relative flex h-[92px] w-[92px] shrink-0 items-center justify-center overflow-hidden border-2 border-[#ffc2d7]/80 bg-gradient-to-b from-[#662247] via-[#411738] to-[#240e2e]">
+                              <span
+                                className="pointer-events-none absolute left-1.5 top-1 text-[10px] text-[#ff87b2]"
+                                aria-hidden="true"
+                              >
+                                ♥
+                              </span>
+                              <span
+                                className="pointer-events-none absolute right-1.5 top-1.5 text-xs text-[#ffc2d7]"
+                                aria-hidden="true"
+                              >
+                                ♥
+                              </span>
+                              <span
+                                className="pointer-events-none absolute bottom-1.5 left-2 text-[9px] text-[#ff4d6d]"
+                                aria-hidden="true"
+                              >
+                                ♥
+                              </span>
+                              <span
+                                className="pointer-events-none absolute bottom-2 right-1.5 text-[10px] text-[#ff87b2]"
+                                aria-hidden="true"
+                              >
+                                ♥
+                              </span>
+                              <SkinPreviewCanvas
+                                skinId={skin.id}
+                                active
+                                sizeClass="h-[84px] w-[84px]"
+                              />
+                            </div>
+
+                            <div className="min-w-0 flex-1 text-left">
+                              <h3 className="font-pixel text-[11px] sm:text-xs text-[#fff0f6]">
+                                {skin.name}
+                              </h3>
+                              <p className="mt-1 text-[10px] sm:text-[11px] leading-snug text-[#f8d7e6]">
+                                {pricing.limitedSubtitle || skin.description}
+                              </p>
+                              <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                                {unlocked ? (
+                                  <span className="text-[11px] font-extrabold text-[#8ce99a]">
+                                      {equipped
+                                        ? 'SEDANG DIPAKAI'
+                                        : isGM && !ownedSkins.includes(skin.id)
+                                          ? 'TERBUKA (GM)'
+                                          : isExecutive && !ownedSkins.includes(skin.id)
+                                            ? 'TERBUKA (EXEC)'
+                                            : 'DIMILIKI'}
+                                  </span>
+                                ) : pendingQris ? (
+                                  <span className="text-[11px] font-extrabold text-[#ffd43b]">
+                                    MENUNGGU KONFIRMASI GM
+                                  </span>
+                                ) : (
+                                  <>
+                                    {pricing.hasDiscount && (
+                                      <span className="text-[10px] font-bold text-[#ff8787] line-through">
+                                        {isIdr
+                                          ? formatRupiah(pricing.originalPrice)
+                                          : `${pricing.originalPrice} ${CURRENCY_LABELS[pricing.currency]}`}
+                                      </span>
+                                    )}
+                                    <span className="font-pixel text-[11px] text-[#63e6be]">
+                                      {isIdr
+                                        ? formatRupiah(pricing.finalPrice)
+                                        : `${pricing.finalPrice} ${CURRENCY_LABELS[pricing.currency]}`}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+
+                              <div className="mt-2.5 flex gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={equipped || busyId === skin.id}
+                                  onClick={() => void handleSkinAction(skin)}
+                                  className={`pixel-btn font-pixel flex-1 cursor-pointer py-2 text-[8px] sm:text-[9px] whitespace-nowrap ${
+                                    equipped
+                                      ? 'cursor-default bg-[#2d4f38] text-[#b2f2bb]'
+                                      : unlocked
+                                        ? 'bg-[#3b5bdb] text-[#fff9e6]'
+                                        : pendingQris
+                                          ? 'bg-amber-600 text-[#fff9db]'
+                                          : 'bg-gradient-to-r from-[#e64980] to-[#d6336c] text-white'
+                                  }`}
+                                >
+                                  {busyId === skin.id
+                                    ? '...'
+                                    : equipped
+                                      ? 'DIPAKAI'
+                                      : unlocked
+                                        ? 'PAKAI'
+                                        : !profile
+                                          ? 'MASUK'
+                                          : pendingQris
+                                            ? 'CEK QRIS'
+                                            : isIdr
+                                              ? 'BELI QRIS'
+                                              : 'BELI'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openGiftModal({
+                                      itemType: 'skin',
+                                      itemId: skin.id,
+                                      itemName: skin.name,
+                                      description: skin.description,
+                                      currency: pricing.currency,
+                                      price: pricing.finalPrice,
+                                      originalPrice: pricing.hasDiscount
+                                        ? pricing.originalPrice
+                                        : undefined,
+                                      discountPercent: pricing.hasDiscount
+                                        ? pricing.discountPercent
+                                        : undefined,
+                                      previewNode: (
+                                        <div className="h-12 w-12 overflow-hidden rounded-lg border border-[#ff87b2]/70 bg-[#3a1632]">
+                                          <SkinPreviewCanvas
+                                            skinId={skin.id}
+                                            active
+                                            sizeClass="h-12 w-12"
+                                          />
+                                        </div>
+                                      ),
+                                    })
+                                  }
+                                  className="pixel-btn flex cursor-pointer items-center justify-center gap-1 bg-[#be4bdb] px-2.5 py-2 text-[9px] font-bold text-white"
+                                  aria-label={`Gift ${skin.name}`}
+                                  title="Gift ke Pemain"
+                                >
+                                  <Gift className="h-3.5 w-3.5" />
+                                  <span className="font-pixel text-[7px]">GIFT</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Featured Bundle Showcase (Combined Skin + Emote Frame) */}
               {activeBundles.length > 0 && (
                 <div className="space-y-2">
@@ -549,17 +788,23 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             )}
                           </div>
 
-                          {/* Combined Frame: Animated Ninja + Emote Callout & Badge */}
+                          {/* Combined Frame: Static Character + small raised '+' + Emote Icon */}
                           <div className="flex items-center gap-2.5">
-                            <div className="relative h-[86px] w-[86px] shrink-0 overflow-hidden border-2 border-[#ffd43b]/70 bg-gradient-to-b from-[#2c1230] to-[#110a1f]">
+                            <div className="relative flex h-[86px] w-[96px] shrink-0 items-center justify-center overflow-hidden border-2 border-[#ffd43b]/70 bg-gradient-to-b from-[#2c1230] to-[#110a1f] pb-3.5">
                               <SkinPreviewCanvas
                                 skinId={bundle.skinId}
-                                emoteId={emote.id}
                                 active
-                                sizeClass="h-[78px] w-[78px] mt-1"
+                                animated={false}
+                                sizeClass="h-[66px] w-[66px] -ml-1.5"
                               />
                               <span
-                                className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[#ffd43b] bg-[#1a0d2b]/95 text-sm shadow"
+                                className="pointer-events-none absolute right-[32px] top-[16px] font-pixel text-[9px] text-[#ffd43b] drop-shadow-[0_1px_0_#0d0814]"
+                                aria-hidden="true"
+                              >
+                                +
+                              </span>
+                              <span
+                                className="absolute right-1.5 top-2 flex h-6 w-6 items-center justify-center rounded-full border border-[#ffd43b] bg-[#1a0d2b]/95 text-sm shadow"
                                 title={`Emote ${emote.name}`}
                               >
                                 {emote.icon}
@@ -675,7 +920,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
               {/* Skin Grid */}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
                 {catalogSkins.map((skin) => {
-                  const unlocked = isSkinUnlocked(skin.id, ownedSkins, isGM, accountLevel);
+                  const unlocked = isSkinUnlocked(skin.id, ownedSkins, isGM, accountLevel, isExecutive);
                   const equipped = equippedSkin === skin.id;
                   const pricing = resolveSkinPricing(skin, skinPricing);
                   const isIdr = pricing.currency === 'idr';
@@ -773,9 +1018,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                               ? 'SEDANG DIPAKAI'
                               : isGM && skin.id !== 'default' && !ownedSkins.includes(skin.id)
                                 ? 'TERBUKA (GM)'
-                                : isLevelReward
-                                  ? 'HADIAH LV.50!'
-                                  : 'DIMILIKI'}
+                                : isExecutive && skin.id !== 'default' && !ownedSkins.includes(skin.id)
+                                  ? 'TERBUKA (EXEC)'
+                                  : isLevelReward
+                                    ? 'HADIAH LV.50!'
+                                    : 'DIMILIKI'}
                           </div>
                         ) : isLevelReward ? (
                           <div className="text-[11px] font-extrabold text-[#ffe066] tabular-nums">
@@ -893,7 +1140,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           {tab === 'nickstyles' && (
             <div className="grid flex-1 grid-cols-2 gap-2.5 overflow-y-auto p-3 sm:grid-cols-3 sm:gap-3 sm:p-4">
               {NICK_STYLES.map((style) => {
-                const unlocked = isNickStyleUnlocked(style.id, ownedNickStyles, isGM);
+                const unlocked = isNickStyleUnlocked(style.id, ownedNickStyles, isGM, isExecutive);
                 const equipped = equippedNickStyle === style.id;
                 const isIdr = style.currency === 'idr';
                 const canGift = style.currency !== 'free' && style.price > 0;
@@ -963,7 +1210,9 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             ? 'SEDANG DIPAKAI'
                             : isGM && style.id !== 'default' && !ownedNickStyles.includes(style.id)
                               ? 'TERBUKA (GM)'
-                              : 'DIMILIKI'
+                              : isExecutive && style.id !== 'default' && !ownedNickStyles.includes(style.id)
+                                ? 'TERBUKA (EXEC)'
+                                : 'DIMILIKI'
                           : pendingQris
                             ? 'MENUNGGU GM'
                             : style.currency === 'free'
@@ -1050,7 +1299,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           {tab === 'emotes' && (
             <div className="grid flex-1 grid-cols-2 gap-2.5 overflow-y-auto p-3 sm:grid-cols-3 sm:gap-3 sm:p-4">
               {EMOTES.map((em) => {
-                const unlocked = isEmoteUnlocked(em.id, ownedEmotes, isGM);
+                const unlocked = isEmoteUnlocked(em.id, ownedEmotes, isGM, isExecutive);
                 const pending = myQrisOrders.some(
                   (o) =>
                     o.status === 'pending' &&
@@ -1085,7 +1334,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         }}
                       >
                         {unlocked
-                          ? 'DIMILIKI'
+                          ? isGM && em.id !== 'wave' && !ownedEmotes.includes(em.id)
+                            ? 'TERBUKA (GM)'
+                            : isExecutive && em.id !== 'wave' && !ownedEmotes.includes(em.id)
+                              ? 'TERBUKA (EXEC)'
+                              : 'DIMILIKI'
                           : pending
                             ? 'MENUNGGU GM'
                             : formatRupiah(em.priceIdr)}

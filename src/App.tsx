@@ -27,11 +27,12 @@ import {
   isSnowEventActive,
   isSoulEventActive,
 } from './game/events';
-import { calculateRunAccountExp } from './game/levels';
+import { calculateRunAccountExp, getAccountLevelInfo } from './game/levels';
 import { rankLeaderboard, rankRushLeaderboard } from './game/logic';
+import { isNickStyleUnlocked } from './game/nickStyles';
 import { getTitleRank, isGameMasterAccount } from './game/ranks';
 import { SeasonClaimDoc } from './game/seasons';
-import { NinjaSkinDef, registerCustomSkins } from './game/skins';
+import { NinjaSkinDef, isSkinUnlocked, registerCustomSkins } from './game/skins';
 import { loadLeaderboard, loadMuted } from './game/storage';
 import {
   LEADERBOARD_LIMIT,
@@ -59,6 +60,8 @@ import {
   checkUserBan,
   claimIncomingGift,
   claimSeasonReward,
+  equipNickStyle,
+  equipNinjaSkin,
   subscribeCustomSkins,
   subscribeGlobalEvents,
   subscribeMyCoGmStatus,
@@ -99,6 +102,7 @@ export default function App() {
   const [showEventModal, setShowEventModal] = useState(false);
   const [showGmPanel, setShowGmPanel] = useState(false);
   const [isCoGm, setIsCoGm] = useState(false);
+  const [coGmLoaded, setCoGmLoaded] = useState(false);
   const [showTitleTiersModal, setShowTitleTiersModal] = useState(false);
   const [showDuelLobby, setShowDuelLobby] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<{
@@ -116,6 +120,7 @@ export default function App() {
   const [activeWarContext, setActiveWarContext] = useState<ActiveWarDuelContext | null>(null);
   const [eventsConfig, setEventsConfig] = useState<GlobalEventsConfig>(DEFAULT_GLOBAL_EVENTS);
   const [customSkins, setCustomSkins] = useState<NinjaSkinDef[]>([]);
+  const [customSkinsLoaded, setCustomSkinsLoaded] = useState(false);
   const [myQrisOrders, setMyQrisOrders] = useState<QrisOrderDoc[]>([]);
   const [mySeasonClaims, setMySeasonClaims] = useState<SeasonClaimDoc[]>([]);
   const [myIncomingGifts, setMyIncomingGifts] = useState<GiftDoc[]>([]);
@@ -208,6 +213,7 @@ export default function App() {
     const unsubSkins = subscribeCustomSkins((skins) => {
       registerCustomSkins(skins);
       setCustomSkins(skins);
+      setCustomSkinsLoaded(true);
     });
     const interval = window.setInterval(() => setEventTickNow(Date.now()), 30000);
     return () => {
@@ -225,17 +231,23 @@ export default function App() {
       setMyQrisOrders([]);
       setMyIncomingGifts([]);
       setIsCoGm(false);
+      setCoGmLoaded(false);
       return;
     }
     const uid = profile.uid;
     let active = true;
+    setCoGmLoaded(false);
     void checkUserBan(uid).then((rec) => {
       if (active) setBanRecord(rec);
     });
     const unsubClaims = subscribeMySeasonClaims(uid, setMySeasonClaims);
     const unsubOrders = subscribeMyQrisOrders(uid, setMyQrisOrders);
     const unsubGifts = subscribeMyIncomingGifts(uid, setMyIncomingGifts);
-    const unsubCoGm = subscribeMyCoGmStatus(uid, setIsCoGm);
+    const unsubCoGm = subscribeMyCoGmStatus(uid, (flag) => {
+      if (!active) return;
+      setIsCoGm(flag);
+      setCoGmLoaded(true);
+    });
     return () => {
       active = false;
       unsubClaims();
@@ -244,6 +256,35 @@ export default function App() {
       unsubCoGm();
     };
   }, [profile?.uid]);
+
+  // If Executive status is revoked (or absent), gracefully revert unowned shop items to default
+  useEffect(() => {
+    if (!profile || !coGmLoaded || !customSkinsLoaded || profile.isGameMaster || isCoGm) return;
+    const accountLevel =
+      profile.accountLevel ?? getAccountLevelInfo(profile.accountExp || 0).level;
+    const curSkin = profile.equippedSkin ?? 'default';
+    const curNick = profile.equippedNickStyle ?? 'default';
+    if (
+      curSkin !== 'default' &&
+      !isSkinUnlocked(curSkin, profile.ownedSkins ?? ['default'], false, accountLevel, false)
+    ) {
+      setProfile((prev) => (prev ? { ...prev, equippedSkin: 'default' } : prev));
+      void equipNinjaSkin(profile, 'default', false).catch(() => undefined);
+    }
+    if (
+      curNick !== 'default' &&
+      !isNickStyleUnlocked(curNick, profile.ownedNickStyles ?? ['default'], false, false)
+    ) {
+      setProfile((prev) => (prev ? { ...prev, equippedNickStyle: 'default' } : prev));
+      void equipNickStyle(profile, 'default', false).catch(() => undefined);
+    }
+  }, [
+    profile,
+    coGmLoaded,
+    customSkinsLoaded,
+    isCoGm,
+    customSkins,
+  ]);
 
   // Sync GM-selected global BGM track
   useEffect(() => {
@@ -1028,6 +1069,7 @@ export default function App() {
       {!inDuel && showShopModal && (
         <ShopModal
           profile={profile}
+          isCoGm={isCoGm}
           customSkins={customSkins}
           myQrisOrders={myQrisOrders}
           skinPricing={eventsConfig.skinPricing}
@@ -1172,6 +1214,7 @@ export default function App() {
           soulActive={soulActive}
           seasonalTheme={activePickupTheme}
           isGuildWar={Boolean(activeWarContext)}
+          isCoGm={isCoGm}
           warLabel={activeWarContext?.warLabel}
           onTrophiesUpdated={handleTrophiesUpdated}
           onWalletUpdated={handleWalletUpdated}

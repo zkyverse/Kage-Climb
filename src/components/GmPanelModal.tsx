@@ -1,19 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Ban,
+  Check,
   Crown,
   Gift,
+  Loader2,
   Music,
-  Palette,
   QrCode,
+  RotateCcw,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Tag,
   Trash2,
   Trophy,
+  Wand2,
   X,
   Zap,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { BGM_TRACKS } from '../game/audio';
 import {
   GlobalEventsConfig,
@@ -52,11 +57,12 @@ import {
   getCustomSkins,
   getEffectiveBundles,
   getNinjaSkin,
+  isSkinLimitedOffer,
   registerCustomSkins,
   resolveBundlePricing,
   resolveSkinPricing,
 } from '../game/skins';
-import { drawNinjaSprite } from '../game/sprites';
+import { BIOME_PALETTES, drawNinjaSprite, drawTrunkSegment } from '../game/sprites';
 import { EMOTES, formatRupiah, getEmoteDef } from '../game/emotes';
 import {
   BanRecord,
@@ -137,33 +143,75 @@ const SkinStudioPreview: React.FC<{ skin: NinjaSkinDef }> = ({ skin }) => {
   );
 };
 
-// Lightweight live canvas preview that renders unsaved studio skin edits instantly
+// Dual-pose live preview: idle lobby stance + exact in-game tree-climbing trunk grip
 const LiveDraftSkinPreview: React.FC<{ draft: NinjaSkinDef }> = ({ draft }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const idleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const clingCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const idleCanvas = idleCanvasRef.current;
+    const clingCanvas = clingCanvasRef.current;
+    if (!idleCanvas || !clingCanvas) return;
+    const idleCtx = idleCanvas.getContext('2d');
+    const clingCtx = clingCanvas.getContext('2d');
+    if (!idleCtx || !clingCtx) return;
+
     let rafId = 0;
     const start = performance.now();
-
     const prev = getCustomSkins();
     registerCustomSkins([
       ...prev.filter((s) => s.id !== '__gm_draft__'),
       { ...draft, id: '__gm_draft__', active: true },
     ]);
 
+    const TRUNK_W = 36;
+    const PLAYER_OFFSET_X = 29;
+    const SEG_H = 34;
+    const palette = BIOME_PALETTES.dusk;
+
     const drawDraft = (now: number) => {
       const t = (now - start) / 1000;
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.fillRect(28, 78, 36, 6);
-      ctx.save();
-      ctx.scale(1.9, 1.9);
-      drawNinjaSprite(ctx, 24.5, 28, 'left', 1, 1, 0, 'idle', false, t, '__gm_draft__');
-      ctx.restore();
+
+      // 1. Pose Diam (Idle)
+      idleCtx.imageSmoothingEnabled = false;
+      idleCtx.clearRect(0, 0, idleCanvas.width, idleCanvas.height);
+      idleCtx.fillStyle = 'rgba(0,0,0,0.35)';
+      idleCtx.fillRect(28, 78, 40, 6);
+      idleCtx.save();
+      idleCtx.scale(1.9, 1.9);
+      drawNinjaSprite(idleCtx, 25, 28, 'left', 1, 1, 0, 'idle', false, t, '__gm_draft__');
+      idleCtx.restore();
+
+      // 2. Pose Manjat Pohon (uses exact TRUNK_W & PLAYER_OFFSET_X from game engine)
+      clingCtx.imageSmoothingEnabled = false;
+      clingCtx.clearRect(0, 0, clingCanvas.width, clingCanvas.height);
+      const grad = clingCtx.createLinearGradient(0, 0, 0, clingCanvas.height);
+      grad.addColorStop(0, palette.skyTop);
+      grad.addColorStop(1, palette.skyMid);
+      clingCtx.fillStyle = grad;
+      clingCtx.fillRect(0, 0, clingCanvas.width, clingCanvas.height);
+
+      clingCtx.save();
+      clingCtx.scale(1.25, 1.25);
+      const centerX = 59;
+      for (let i = 0; i < 4; i++) {
+        drawTrunkSegment(clingCtx, centerX, -12 + i * SEG_H, TRUNK_W, SEG_H, i, palette, i + 1);
+      }
+      drawNinjaSprite(
+        clingCtx,
+        centerX - PLAYER_OFFSET_X,
+        40,
+        'left',
+        1,
+        1,
+        0,
+        'cling',
+        false,
+        t,
+        '__gm_draft__'
+      );
+      clingCtx.restore();
+
       rafId = requestAnimationFrame(drawDraft);
     };
 
@@ -175,13 +223,28 @@ const LiveDraftSkinPreview: React.FC<{ draft: NinjaSkinDef }> = ({ draft }) => {
   }, [draft]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      width={96}
-      height={96}
-      className="mx-auto block rounded-xl border-2 border-[#ffd43b]/55 bg-[#140b24]"
-      style={{ imageRendering: 'pixelated' }}
-    />
+    <div className="grid grid-cols-2 gap-2">
+      <div className="rounded-xl border border-[#ffd43b]/45 bg-[#140b24] p-1.5 text-center">
+        <canvas
+          ref={idleCanvasRef}
+          width={96}
+          height={96}
+          className="mx-auto block rounded-lg"
+          style={{ imageRendering: 'pixelated' }}
+        />
+        <span className="mt-1 block font-pixel text-[8px] text-[#ffe066]">POSE DIAM</span>
+      </div>
+      <div className="rounded-xl border border-emerald-400/50 bg-[#140b24] p-1.5 text-center">
+        <canvas
+          ref={clingCanvasRef}
+          width={112}
+          height={96}
+          className="mx-auto block rounded-lg"
+          style={{ imageRendering: 'pixelated' }}
+        />
+        <span className="mt-1 block font-pixel text-[8px] text-emerald-300">MANJAT POHON</span>
+      </div>
+    </div>
   );
 };
 
@@ -228,7 +291,13 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     eventsConfig.guildMission?.rewardGuildExp ?? 200
   );
 
-  // Studio skin draft
+  // Studio / AI Skin generator state
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiPendingReview, setAiPendingReview] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [showManualTune, setShowManualTune] = useState(false);
+
   const [draft, setDraft] = useState<NinjaSkinDef>(() => {
     const p = SKIN_PRESETS[0];
     return {
@@ -244,7 +313,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
       parts: { ...p.parts },
       palette: { ...p.palette },
       isCustom: true,
-      active: true,
+      active: false,
     };
   });
 
@@ -284,6 +353,15 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const [bundleFormOrig, setBundleFormOrig] = useState<number>(22000);
   const [bundleFormFinal, setBundleFormFinal] = useState<number>(10000);
   const [bundleFormBadge, setBundleFormBadge] = useState<string>('BEST DEAL');
+
+  // Limited Offer (Penawaran Terbatas) Editor state
+  const [limSkinId, setLimSkinId] = useState<string>('iblis_merah');
+  const [limBadge, setLimBadge] = useState<string>('LIMITED');
+  const [limSubtitle, setLimSubtitle] = useState<string>('');
+  const [limPrice, setLimPrice] = useState<number>(15000);
+  const [limDiscEnabled, setLimDiscEnabled] = useState<boolean>(false);
+  const [limDiscPrice, setLimDiscPrice] = useState<string>('');
+  const [limEditing, setLimEditing] = useState<boolean>(false);
 
   useEffect(() => {
     if (!open) return;
@@ -486,11 +564,76 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     }
   };
 
-  const handlePublishSkin = async () => {
+  const handleGenerateAiSkin = async (customPrompt?: string) => {
+    const promptText = (customPrompt ?? aiPrompt).trim();
+    if (promptText.length < 3) {
+      setAiError('Tulis deskripsi skin minimal 3 karakter dulu ya.');
+      return;
+    }
+    setAiError(null);
+    setAiGenerating(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setAiError('Sesi login GM Utama belum aktif. Silakan login ulang.');
+        return;
+      }
+      const res = await fetch('/api/generate-skin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ prompt: promptText }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        skin?: NinjaSkinDef;
+        error?: string;
+      };
+      if (!res.ok || !data.skin) {
+        setAiError(data.error || 'Gagal membuat desain skin dengan AI.');
+        return;
+      }
+      setDraft({ ...data.skin, isCustom: true, active: false });
+      setAiPendingReview(true);
+      setShowManualTune(false);
+      flash('ok', `Draft "${data.skin.name}" siap ditinjau! Cek pose diam & manjat sebelum ACC.`);
+    } catch {
+      setAiError('Tidak dapat terhubung ke server AI. Pastikan server berjalan dan coba lagi.');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
+  const handleDiscardAiDraft = () => {
+    setAiPendingReview(false);
+    setAiError(null);
+  };
+
+  const handlePublishSkin = async (publishToShop: boolean) => {
+    if (!draft.name.trim()) {
+      flash('err', 'Isi nama skin terlebih dahulu.');
+      return;
+    }
     setBusy(true);
     try {
-      await saveCustomSkin(draft);
-      flash('ok', `Skin "${draft.name}" berhasil diterbitkan ke Toko!`);
+      const slug =
+        draft.name
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 28) || 'skin';
+      const uniqueId = `${slug}_${Date.now().toString(36).slice(-4)}`;
+      await saveCustomSkin({ ...draft, id: uniqueId, active: publishToShop });
+      setAiPendingReview(false);
+      setAiPrompt('');
+      flash(
+        'ok',
+        publishToShop
+          ? `Skin "${draft.name}" di-ACC & diterbitkan ke Toko!`
+          : `Skin "${draft.name}" di-ACC & disimpan di Gudang Eksklusif!`
+      );
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal menyimpan skin.');
     } finally {
@@ -521,7 +664,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     ownerOnly?: boolean;
   }> = [
     { id: 'events', label: 'Event', icon: <Zap className="h-3.5 w-3.5" /> },
-    { id: 'skins', label: 'Studio', icon: <Palette className="h-3.5 w-3.5" />, ownerOnly: true },
+    { id: 'skins', label: 'AI Skin', icon: <Wand2 className="h-3.5 w-3.5" />, ownerOnly: true },
     { id: 'harga', label: 'Harga', icon: <Tag className="h-3.5 w-3.5" />, ownerOnly: true },
     {
       id: 'qris',
@@ -1070,32 +1213,133 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
             </>
           )}
 
-          {/* TAB 2: NO-CODE SKIN STUDIO */}
+          {/* TAB 2: AI SKIN GENERATOR & KONFIRMASI ACC */}
           {tab === 'skins' && (
             <div className="space-y-3">
-              <div className="flex flex-wrap gap-1.5">
-                {SKIN_PRESETS.map((p) => (
-                  <button
-                    key={p.key}
-                    type="button"
-                    onClick={() => applyPreset(p.key)}
-                    className="rounded-md border border-[#ffd43b]/35 bg-[#2a1746] px-2 py-1 text-[10px] font-bold text-[#ffe066] hover:bg-[#3a2161]"
-                  >
-                    {p.label}
-                  </button>
-                ))}
+              {/* AI Prompt Card */}
+              <div className="space-y-2.5 rounded-xl border border-amber-400/40 bg-gradient-to-br from-[#2a1448] to-[#1a0d2e] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Wand2 className="h-4 w-4 text-[#ffd43b]" />
+                    <span className="font-pixel text-[9px] text-[#ffe066]">
+                      AI SKIN GENERATOR
+                    </span>
+                  </div>
+                  <span className="rounded-md border border-emerald-400/35 bg-emerald-950/60 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                    Secret Server · GEMINI_API_KEY
+                  </span>
+                </div>
+
+                <p className="text-[10px] leading-relaxed text-[#d9c7f0]">
+                  Tulis tema skin yang diinginkan. AI akan menyusun warna, topi/topeng, sayap/syal,
+                  dan aura memakai rig asli game sehingga tangan &amp; kaki tetap{' '}
+                  <strong>memegang pohon dengan rapi</strong>.
+                </p>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Naga Api Emas',
+                    'Kitsune Salju',
+                    'Malaikat Bulan',
+                    'Viper Neon',
+                  ].map((idea) => (
+                    <button
+                      key={idea}
+                      type="button"
+                      disabled={aiGenerating}
+                      onClick={() => setAiPrompt(idea)}
+                      className="rounded-md border border-[#ffd43b]/35 bg-[#351b5a] px-2 py-1 text-[10px] font-bold text-[#ffe066] hover:bg-[#462575] cursor-pointer disabled:opacity-50"
+                    >
+                      {idea}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-1">
+                  <textarea
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value.slice(0, 300))}
+                    rows={2}
+                    placeholder="Contoh: Ninja naga emas berapi dengan mahkota raja, sayap phoenix merah, harga 15000 QRIS..."
+                    className="w-full resize-none rounded-lg border border-white/15 bg-[#120820] px-2.5 py-2 text-xs text-white placeholder:text-white/35 focus:border-[#ffd43b]/60 focus:outline-none"
+                  />
+                  <div className="flex items-center justify-between text-[9px] text-[#b9a3d6]">
+                    <span>API key diatur lewat Pengaturan &gt; Secrets (bukan di dalam game).</span>
+                    <span>{aiPrompt.length}/300</span>
+                  </div>
+                </div>
+
+                {aiError && (
+                  <div className="rounded-lg border border-red-400/50 bg-red-950/70 px-2.5 py-2 text-[10px] font-medium text-red-200">
+                    {aiError}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={aiGenerating || busy}
+                  onClick={() => void handleGenerateAiSkin()}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 py-2.5 font-pixel text-[9px] text-[#1a0b24] shadow-lg cursor-pointer disabled:opacity-50"
+                >
+                  {aiGenerating ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>MERANCANG SKIN AI...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>BUAT DENGAN AI</span>
+                    </>
+                  )}
+                </button>
               </div>
 
-              <div className="flex items-center gap-3 rounded-xl border border-[#ffd43b]/30 bg-[#221138] p-3">
+              {/* Dual-Pose Preview & ACC Review Card */}
+              <div
+                className={`space-y-2.5 rounded-xl border p-3 transition-colors ${
+                  aiPendingReview
+                    ? 'border-emerald-400/70 bg-[#172336] shadow-lg shadow-emerald-950/40'
+                    : 'border-[#ffd43b]/30 bg-[#221138]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-pixel text-[9px] text-[#fff9db]">
+                    {aiPendingReview ? 'KONFIRMASI SKIN AI (ACC)' : 'PRATINJAU DRAFT SKIN'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {aiPendingReview && (
+                      <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                        MENUNGGU ACC
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowManualTune((v) => !v)}
+                      className="flex items-center gap-1 rounded-md border border-white/20 bg-white/5 px-2 py-0.5 text-[10px] font-bold text-[#e5dbff] hover:bg-white/10 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="h-3 w-3" />
+                      <span>{showManualTune ? 'Tutup Detail' : 'Ubah Detail'}</span>
+                    </button>
+                  </div>
+                </div>
+
                 <LiveDraftSkinPreview draft={draft} />
-                <div className="min-w-0 flex-1 space-y-1.5">
+
+                <div className="space-y-1.5">
                   <input
                     value={draft.name}
                     onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                     placeholder="Nama Skin"
-                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-xs font-bold"
+                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-xs font-bold text-[#fff9db]"
                   />
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    value={draft.description}
+                    onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                    placeholder="Deskripsi singkat skin"
+                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-[11px] text-[#e5dbff]"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                     <select
                       value={draft.rarity}
                       onChange={(e) => {
@@ -1116,12 +1360,10 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     <input
                       value={draft.yearBadge || ''}
                       onChange={(e) => setDraft({ ...draft, yearBadge: e.target.value })}
-                      placeholder="Tahun (2026)"
+                      placeholder="2026"
                       maxLength={6}
                       className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
                     />
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
                     <select
                       value={draft.currency}
                       onChange={(e) =>
@@ -1130,7 +1372,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                       className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
                     >
                       {(
-                        ['coins', 'crystals', 'snowflakes', 'souls', 'event_tokens'] as SkinCurrency[]
+                        ['idr', 'coins', 'crystals', 'snowflakes', 'souls', 'event_tokens'] as SkinCurrency[]
                       ).map((c) => (
                         <option key={c} value={c}>
                           {CURRENCY_LABELS[c]}
@@ -1148,132 +1390,181 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     />
                   </div>
                 </div>
+
+                {/* Expandable fine-tune controls */}
+                {showManualTune && (
+                  <div className="space-y-2 border-t border-white/10 pt-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {SKIN_PRESETS.map((p) => (
+                        <button
+                          key={p.key}
+                          type="button"
+                          onClick={() => applyPreset(p.key)}
+                          className="rounded-md border border-[#ffd43b]/30 bg-[#2a1746] px-2 py-0.5 text-[9px] font-bold text-[#ffe066] hover:bg-[#3a2161] cursor-pointer"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/10 bg-[#1a0d2e] p-2.5">
+                      <label className="space-y-1">
+                        <span className="text-[10px] text-[#cbb6e2]">Topi / Kepala</span>
+                        <select
+                          value={draft.parts?.headgear || 'none'}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              parts: { ...draft.parts!, headgear: e.target.value as SkinHeadgearId },
+                            })
+                          }
+                          className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                        >
+                          {HEADGEAR_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[10px] text-[#cbb6e2]">Wajah / Topeng</span>
+                        <select
+                          value={draft.parts?.face || 'classic'}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              parts: { ...draft.parts!, face: e.target.value as SkinFaceId },
+                            })
+                          }
+                          className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                        >
+                          {FACE_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[10px] text-[#cbb6e2]">Punggung / Syal</span>
+                        <select
+                          value={draft.parts?.scarf || 'long'}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              parts: { ...draft.parts!, scarf: e.target.value as SkinScarfId },
+                            })
+                          }
+                          className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                        >
+                          {SCARF_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[10px] text-[#cbb6e2]">Aura / Partikel</span>
+                        <select
+                          value={draft.parts?.aura || 'none'}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              parts: { ...draft.parts!, aura: e.target.value as SkinAuraId },
+                            })
+                          }
+                          className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                        >
+                          {AURA_OPTIONS.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-white/10 bg-[#1a0d2e] p-2.5">
+                      {(
+                        [
+                          ['suitMid', 'Baju'],
+                          ['suitDark', 'Bayangan'],
+                          ['suitRim', 'Sorotan'],
+                          ['band', 'Ikat'],
+                          ['scarfA', 'Syal 1'],
+                          ['scarfB', 'Syal 2'],
+                        ] as Array<[keyof NinjaSkinDef['palette'], string]>
+                      ).map(([k, label]) => (
+                        <label key={k} className="flex items-center justify-between gap-1 text-[10px]">
+                          <span className="text-[#cbb6e2]">{label}</span>
+                          <input
+                            type="color"
+                            value={draft.palette[k]}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                palette: { ...draft.palette, [k]: e.target.value },
+                              })
+                            }
+                            className="h-6 w-8 cursor-pointer rounded border border-white/20 bg-transparent"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* ACC Action Buttons */}
+                <div className={`grid grid-cols-1 gap-2 ${aiPendingReview ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                  {aiPendingReview && (
+                    <button
+                      type="button"
+                      disabled={busy || aiGenerating}
+                      onClick={handleDiscardAiDraft}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-400/40 bg-red-950/50 py-2.5 font-pixel text-[8px] text-red-200 hover:bg-red-900/60 cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>BATAL</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy || aiGenerating}
+                    onClick={() => void handlePublishSkin(false)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#d0bfff]/45 bg-[#2a1746] py-2.5 font-pixel text-[8px] text-[#e5dbff] hover:bg-[#3a2161] cursor-pointer disabled:opacity-50"
+                  >
+                    <Shield className="h-3.5 w-3.5" />
+                    <span>ACC → GUDANG</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || aiGenerating}
+                    onClick={() => void handlePublishSkin(true)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-400 py-2.5 font-pixel text-[8px] text-[#091c18] shadow-lg cursor-pointer disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>ACC → RILIS TOKO</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Multi-part selectors */}
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#1f1035] p-3">
-                <label className="space-y-1">
-                  <span className="text-[10px] text-[#cbb6e2]">Topi / Kepala</span>
-                  <select
-                    value={draft.parts?.headgear || 'none'}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        parts: { ...draft.parts!, headgear: e.target.value as SkinHeadgearId },
-                      })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
-                  >
-                    {HEADGEAR_OPTIONS.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[10px] text-[#cbb6e2]">Wajah / Topeng</span>
-                  <select
-                    value={draft.parts?.face || 'classic'}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        parts: { ...draft.parts!, face: e.target.value as SkinFaceId },
-                      })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
-                  >
-                    {FACE_OPTIONS.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[10px] text-[#cbb6e2]">Punggung / Syal</span>
-                  <select
-                    value={draft.parts?.scarf || 'long'}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        parts: { ...draft.parts!, scarf: e.target.value as SkinScarfId },
-                      })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
-                  >
-                    {SCARF_OPTIONS.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1">
-                  <span className="text-[10px] text-[#cbb6e2]">Aura / Partikel</span>
-                  <select
-                    value={draft.parts?.aura || 'none'}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        parts: { ...draft.parts!, aura: e.target.value as SkinAuraId },
-                      })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
-                  >
-                    {AURA_OPTIONS.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              {/* Quick color pickers */}
-              <div className="grid grid-cols-3 gap-2 rounded-xl border border-white/10 bg-[#1f1035] p-3">
-                {(
-                  [
-                    ['suitMid', 'Baju'],
-                    ['suitDark', 'Bayangan'],
-                    ['suitRim', 'Sorotan'],
-                    ['band', 'Ikat'],
-                    ['scarfA', 'Syal 1'],
-                    ['scarfB', 'Syal 2'],
-                  ] as Array<[keyof NinjaSkinDef['palette'], string]>
-                ).map(([k, label]) => (
-                  <label key={k} className="flex items-center justify-between gap-1 text-[10px]">
-                    <span className="text-[#cbb6e2]">{label}</span>
-                    <input
-                      type="color"
-                      value={draft.palette[k]}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          palette: { ...draft.palette, [k]: e.target.value },
-                        })
-                      }
-                      className="h-6 w-8 cursor-pointer rounded border border-white/20 bg-transparent"
-                    />
-                  </label>
-                ))}
-              </div>
-
-              <button
-                disabled={busy}
-                onClick={() => void handlePublishSkin()}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 py-2.5 font-pixel text-[10px] text-[#1a0b24] shadow-lg"
-              >
-                <Sparkles className="h-4 w-4" />
-                <span>TERBITKAN SKIN KE TOKO</span>
-              </button>
+              <p className="text-[10px] leading-relaxed text-[#cbb6e2]">
+                Tip: Skin belum masuk ke toko sampai kamu klik <strong>ACC</strong>. Simpan ke{' '}
+                <strong>Gudang</strong> untuk stok eksklusif — kapan mau dirilis (atau dimasukkan ke{' '}
+                <strong>Penawaran Terbatas</strong> jika QRIS), cukup klik <strong>Rilis</strong>.
+              </p>
 
               {customSkins.length > 0 && (
                 <div className="space-y-2 border-t border-white/10 pt-2">
-                  <div className="font-pixel text-[9px] text-[#cbb6e2]">SKIN KUSTOM AKTIF</div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-pixel text-[9px] text-[#cbb6e2]">
+                      GUDANG &amp; SKIN KUSTOM
+                    </span>
+                    <span className="text-[10px] text-[#ffd43b]">
+                      {customSkins.filter((c) => c.active === false).length} di gudang ·{' '}
+                      {customSkins.filter((c) => c.active !== false).length} di toko
+                    </span>
+                  </div>
                   {customSkins.map((cs) => (
                     <div
                       key={cs.id}
@@ -1283,23 +1574,41 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                         <SkinStudioPreview skin={cs} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-bold text-[#fff9db]">{cs.name}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-bold text-[#fff9db]">{cs.name}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[8px] font-bold ${
+                              cs.active !== false
+                                ? 'bg-emerald-600/80 text-white'
+                                : 'bg-indigo-900/90 text-indigo-200'
+                            }`}
+                          >
+                            {cs.active !== false ? 'DI TOKO' : 'DI GUDANG'}
+                          </span>
+                        </div>
                         <div className="text-[10px] text-[#cbb6e2]">
-                          {cs.price} {CURRENCY_LABELS[cs.currency]} ·{' '}
-                          {cs.active !== false ? 'Tampil' : 'Disembunyikan'}
+                          {cs.currency === 'idr'
+                            ? formatRupiah(cs.price)
+                            : `${cs.price} ${CURRENCY_LABELS[cs.currency]}`}
                         </div>
                       </div>
                       <button
+                        type="button"
                         onClick={() =>
                           void toggleCustomSkinActive(cs.id, cs.active === false)
                         }
-                        className="rounded-md border border-white/20 px-2 py-1 text-[10px] font-bold"
+                        className={`rounded-md border px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                          cs.active !== false
+                            ? 'border-white/20 text-[#ffd8a8] hover:bg-white/10'
+                            : 'border-emerald-400/50 bg-emerald-700/60 text-white hover:bg-emerald-600'
+                        }`}
                       >
-                        {cs.active !== false ? 'Sembunyi' : 'Tampilkan'}
+                        {cs.active !== false ? 'Masuk Gudang' : 'Rilis'}
                       </button>
                       <button
+                        type="button"
                         onClick={() => void deleteCustomSkin(cs.id)}
-                        className="rounded-md bg-red-950/70 p-1.5 text-red-300"
+                        className="rounded-md bg-red-950/70 p-1.5 text-red-300 cursor-pointer"
                         aria-label="Hapus skin"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1351,8 +1660,322 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                 [skinId]: { ...(prev[skinId] || {}), ...patch },
               }));
             };
+            const qrisEligibleSkins = editableSkins.filter(
+              (s) =>
+                s.currency === 'idr' ||
+                resolveSkinPricing(s, eventsConfig.skinPricing).currency === 'idr'
+            );
+            const effectiveLimSkinId = qrisEligibleSkins.some((s) => s.id === limSkinId)
+              ? limSkinId
+              : qrisEligibleSkins[0]?.id || '';
+            const limitedSkins = qrisEligibleSkins.filter((s) =>
+              isSkinLimitedOffer(s, eventsConfig.skinPricing)
+            );
+            const resetLimForm = () => {
+              setLimEditing(false);
+              setLimBadge('LIMITED');
+              setLimSubtitle('');
+              setLimPrice(15000);
+              setLimDiscEnabled(false);
+              setLimDiscPrice('');
+            };
+            const loadSkinIntoLimForm = (skin: NinjaSkinDef) => {
+              const resolved = resolveSkinPricing(skin, eventsConfig.skinPricing);
+              const ov = eventsConfig.skinPricing?.[skin.id];
+              setLimSkinId(skin.id);
+              setLimBadge(resolved.limitedBadge || skin.yearBadge || 'LIMITED');
+              setLimSubtitle(resolved.limitedSubtitle || '');
+              setLimPrice(resolved.originalPrice > 0 ? resolved.originalPrice : skin.price || 15000);
+              const discActive = Boolean(
+                ov?.discountEnabled !== undefined ? ov.discountEnabled : resolved.hasDiscount
+              );
+              setLimDiscEnabled(discActive);
+              setLimDiscPrice(
+                ov?.discountPrice && ov.discountPrice > 0
+                  ? String(ov.discountPrice)
+                  : resolved.hasDiscount
+                    ? String(resolved.finalPrice)
+                    : ''
+              );
+              setLimEditing(true);
+            };
+            const handleSaveLimitedOffer = async () => {
+              const target = qrisEligibleSkins.find((s) => s.id === effectiveLimSkinId);
+              if (!target) {
+                flash('err', 'Pilih skin QRIS yang valid.');
+                return;
+              }
+              const cleanPrice = Math.max(0, Math.floor(Number(limPrice) || 0));
+              const parsedDisc = limDiscPrice.trim()
+                ? Math.max(0, Math.floor(Number(limDiscPrice) || 0))
+                : null;
+              if (limDiscEnabled && (!parsedDisc || parsedDisc <= 0 || parsedDisc >= cleanPrice)) {
+                flash('err', 'Harga diskon harus lebih besar dari 0 dan lebih murah dari harga asli.');
+                return;
+              }
+              const nextEntry: SkinPriceOverride = {
+                ...(eventsConfig.skinPricing?.[target.id] || {}),
+                limitedOffer: true,
+                limitedBadge: limBadge.trim().slice(0, 20) || 'LIMITED',
+                limitedSubtitle: limSubtitle.trim().slice(0, 120),
+                currency: 'idr',
+                price: cleanPrice,
+                discountEnabled: Boolean(limDiscEnabled && parsedDisc),
+                discountPrice: limDiscEnabled && parsedDisc ? parsedDisc : null,
+                active: true,
+              };
+              const nextPricing: Record<string, SkinPriceOverride> = {
+                ...(eventsConfig.skinPricing || {}),
+                [target.id]: nextEntry,
+              };
+              setPriceDrafts(nextPricing);
+              await saveAllPricing(nextPricing);
+              resetLimForm();
+            };
             return (
               <div className="space-y-4">
+                {/* Section 0: Penawaran Terbatas (QRIS Only — Add / Edit / Discount / Takedown / Lepas) */}
+                <div className="rounded-xl border border-[#ff87b2]/55 bg-gradient-to-br from-[#3b1530] to-[#1e102b] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-pixel text-[9px] text-[#ff87b2]">
+                      ♥ PENAWARAN TERBATAS (KHUSUS QRIS)
+                    </span>
+                    <span className="text-[10px] text-[#ffc2d7]">{limitedSkins.length} item</span>
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-[#f8d7e6]">
+                    Khusus skin <strong>QRIS (Rp)</strong>. Atur harga, diskon, badge, subjudul promo,
+                    takedown, atau lepas kembali ke toko biasa kapan saja. Skin eksklusif lain dari
+                    <strong> Gudang</strong> bertipe QRIS juga otomatis muncul di pilihan ini.
+                  </p>
+
+                  {/* Form Tambah / Edit Penawaran Terbatas (QRIS Only) */}
+                  <div className="rounded-lg border border-[#ffc2d7]/30 bg-[#180a20]/85 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-[#ffc2d7]">
+                        {limEditing
+                          ? 'Edit Penawaran Terbatas QRIS'
+                          : '+ Tambah Skin QRIS ke Penawaran Terbatas'}
+                      </span>
+                      {limEditing && (
+                        <button
+                          type="button"
+                          onClick={resetLimForm}
+                          className="text-[10px] text-[#b8a5cc] underline cursor-pointer"
+                        >
+                          Batal edit
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      <select
+                        value={effectiveLimSkinId}
+                        disabled={limEditing || qrisEligibleSkins.length === 0}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setLimSkinId(nextId);
+                          const found = qrisEligibleSkins.find((s) => s.id === nextId);
+                          if (found) {
+                            const r = resolveSkinPricing(found, eventsConfig.skinPricing);
+                            setLimBadge(r.limitedBadge || found.yearBadge || 'LIMITED');
+                            setLimSubtitle(r.limitedSubtitle || '');
+                            setLimPrice(r.originalPrice > 0 ? r.originalPrice : found.price || 15000);
+                            setLimDiscEnabled(r.hasDiscount);
+                            setLimDiscPrice(r.hasDiscount ? String(r.finalPrice) : '');
+                          }
+                        }}
+                        className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px] disabled:opacity-60"
+                      >
+                        {qrisEligibleSkins.length === 0 ? (
+                          <option value="">Belum ada skin QRIS</option>
+                        ) : (
+                          qrisEligibleSkins.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                              {isSkinLimitedOffer(s, eventsConfig.skinPricing) ? ' (Terbatas)' : ''}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                      <input
+                        value={limBadge}
+                        onChange={(e) => setLimBadge(e.target.value)}
+                        placeholder="Badge (cth: LIMITED / FLASH SALE)"
+                        maxLength={20}
+                        className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
+                      />
+                    </div>
+                    <input
+                      value={limSubtitle}
+                      onChange={(e) => setLimSubtitle(e.target.value)}
+                      placeholder="Subjudul promo opsional (kosong = deskripsi default skin)"
+                      maxLength={120}
+                      className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[11px]"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                      <div className="flex items-center justify-center rounded-lg border border-[#63e6be]/35 bg-[#120820] px-2 py-1.5 font-bold text-[#63e6be]">
+                        QRIS (Rp)
+                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        value={limPrice}
+                        onChange={(e) => setLimPrice(Math.max(0, Number(e.target.value) || 0))}
+                        placeholder="Harga Asli"
+                        title="Harga asli"
+                        className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        value={limDiscPrice}
+                        onChange={(e) => {
+                          setLimDiscPrice(e.target.value);
+                          if (e.target.value && Number(e.target.value) > 0) {
+                            setLimDiscEnabled(true);
+                          }
+                        }}
+                        placeholder="Harga Diskon"
+                        title="Harga diskon (opsional)"
+                        className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1.5 text-[#63e6be]"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setLimDiscEnabled((v) => !v)}
+                        className={`rounded-md px-2.5 py-1 text-[9px] font-bold cursor-pointer ${
+                          limDiscEnabled
+                            ? 'bg-red-600 text-white'
+                            : 'bg-white/10 text-[#b8a5cc]'
+                        }`}
+                      >
+                        {limDiscEnabled ? 'DISKON ON' : 'DISKON OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || qrisEligibleSkins.length === 0}
+                        onClick={() => void handleSaveLimitedOffer()}
+                        className="rounded-lg bg-[#ff6b9d] px-3 py-1.5 font-pixel text-[8px] text-[#1a0918] hover:bg-[#ff87b2] cursor-pointer disabled:opacity-50"
+                      >
+                        {limEditing ? 'SIMPAN PERUBAHAN' : '+ TAMBAH KE TERBATAS'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Daftar Item Penawaran Terbatas */}
+                  {limitedSkins.length === 0 ? (
+                    <p className="rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-[10px] text-[#cbb6e2]">
+                      Belum ada skin penawaran terbatas. Gunakan form di atas untuk menambahkan.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {limitedSkins.map((skin) => {
+                        const resolved = resolveSkinPricing(skin, eventsConfig.skinPricing);
+                        const isShown = resolved.active;
+                        return (
+                          <div
+                            key={skin.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#ffc2d7]/35 bg-[#180a20]/90 px-3 py-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-bold text-[#fff0f6]">{skin.name}</span>
+                                <span className="rounded bg-[#ff6b9d]/85 px-1.5 py-0.5 text-[8px] font-bold text-[#1a0918]">
+                                  {resolved.limitedBadge || skin.yearBadge || 'LIMITED'}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[8px] font-bold ${
+                                    isShown
+                                      ? 'bg-emerald-600/80 text-white'
+                                      : 'bg-red-900/80 text-red-200'
+                                  }`}
+                                >
+                                  {isShown ? 'AKTIF DI TOKO' : 'DI-TAKEDOWN'}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[10px] text-[#ffc2d7]">
+                                {resolved.hasDiscount && (
+                                  <span className="mr-1.5 line-through opacity-65">
+                                    {resolved.currency === 'idr'
+                                      ? formatRupiah(resolved.originalPrice)
+                                      : `${resolved.originalPrice} ${CURRENCY_LABELS[resolved.currency]}`}
+                                  </span>
+                                )}
+                                <span className="font-bold text-[#fff0f6]">
+                                  {resolved.currency === 'idr'
+                                    ? formatRupiah(resolved.finalPrice)
+                                    : `${resolved.finalPrice} ${CURRENCY_LABELS[resolved.currency]}`}
+                                </span>
+                                {resolved.hasDiscount && (
+                                  <span className="ml-1.5 text-[#ff8787]">
+                                    (Diskon -{resolved.discountPercent}%)
+                                  </span>
+                                )}
+                              </div>
+                              {resolved.limitedSubtitle && (
+                                <p className="mt-0.5 truncate text-[10px] text-[#cbb6e2]">
+                                  {resolved.limitedSubtitle}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => loadSkinIntoLimForm(skin)}
+                                className="rounded-lg border border-[#ffc2d7]/40 bg-white/10 px-2.5 py-1.5 text-[10px] font-bold text-[#fff0f6] hover:bg-white/20 cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  const nextPricing: Record<string, SkinPriceOverride> = {
+                                    ...(eventsConfig.skinPricing || {}),
+                                    [skin.id]: {
+                                      ...(eventsConfig.skinPricing?.[skin.id] || {}),
+                                      active: !isShown,
+                                    },
+                                  };
+                                  setPriceDrafts(nextPricing);
+                                  void saveAllPricing(nextPricing);
+                                }}
+                                className={`rounded-lg px-2.5 py-1.5 font-pixel text-[8px] cursor-pointer ${
+                                  isShown
+                                    ? 'bg-[#c92a2a] text-white hover:bg-[#e03131]'
+                                    : 'bg-[#2b8a3e] text-white hover:bg-[#37b24d]'
+                                }`}
+                              >
+                                {isShown ? 'TAKEDOWN' : 'AKTIFKAN'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                title="Lepas dari Penawaran Terbatas (skin tetap ada di toko biasa)"
+                                onClick={() => {
+                                  const nextPricing: Record<string, SkinPriceOverride> = {
+                                    ...(eventsConfig.skinPricing || {}),
+                                    [skin.id]: {
+                                      ...(eventsConfig.skinPricing?.[skin.id] || {}),
+                                      limitedOffer: false,
+                                    },
+                                  };
+                                  setPriceDrafts(nextPricing);
+                                  void saveAllPricing(nextPricing);
+                                }}
+                                className="rounded-lg border border-white/20 bg-black/35 px-2.5 py-1.5 text-[10px] font-bold text-[#ffd8a8] hover:bg-white/15 cursor-pointer"
+                              >
+                                Lepas
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 {/* Section A: Bundle Manager */}
                 <div className="rounded-xl border border-[#ffd43b]/40 bg-[#241335] p-3 space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -2098,7 +2721,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                   className="w-full rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-xs"
                 />
                 <div className="flex gap-2">
-                  {(['vip', 'chairman', 'ceo'] as SpecialTitleId[]).map((st) => (
+                  {(['vip', 'chairman'] as SpecialTitleId[]).map((st) => (
                     <button
                       key={st}
                       type="button"
@@ -2109,10 +2732,13 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                           : 'border-white/15 bg-black/20 text-[#cbb6e2]'
                       }`}
                     >
-                      {st}
+                      {st === 'vip' ? 'V.I.P' : 'Chairman'}
                     </button>
                   ))}
                 </div>
+                <p className="text-[10px] text-[#b8a5cc]">
+                  Gelar <strong>Executive</strong> diberikan otomatis saat pemain diangkat lewat tab <strong>Executive</strong>.
+                </p>
                 <button
                   disabled={busy}
                   onClick={async () => {

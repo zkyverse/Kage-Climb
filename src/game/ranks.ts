@@ -11,12 +11,12 @@ export type TitleTierId =
   | 'shogun'
   | 'vip'
   | 'chairman'
-  | 'ceo'
+  | 'executive'
   | 'gamemaster';
 
-export type SpecialTitleId = 'vip' | 'chairman' | 'ceo';
+export type SpecialTitleId = 'vip' | 'chairman' | 'executive';
 
-export const SPECIAL_TITLE_IDS: SpecialTitleId[] = ['vip', 'chairman', 'ceo'];
+export const SPECIAL_TITLE_IDS: SpecialTitleId[] = ['vip', 'chairman', 'executive'];
 
 export interface TitleRankInfo {
   id: TitleTierId;
@@ -143,10 +143,10 @@ export const SPECIAL_TITLE_RANKS: Record<SpecialTitleId, TitleRankInfo> = {
     label: 'V.I.P',
     minTrophies: 0,
     maxTrophies: null,
-    primary: '#20c997',
-    secondary: '#0b2e26',
+    primary: '#12b886',
+    secondary: '#082f26',
     accent: '#ffe066',
-    glow: 'rgba(32, 201, 151, 0.52)',
+    glow: 'rgba(32, 201, 151, 0.62)',
     isGameMaster: false,
     isSpecialTitle: true,
   },
@@ -155,22 +155,22 @@ export const SPECIAL_TITLE_RANKS: Record<SpecialTitleId, TitleRankInfo> = {
     label: 'Chairman',
     minTrophies: 0,
     maxTrophies: null,
-    primary: '#339af0',
-    secondary: '#0d2240',
-    accent: '#e7f5ff',
-    glow: 'rgba(51, 154, 240, 0.54)',
+    primary: '#5c7cfa',
+    secondary: '#111a44',
+    accent: '#ffd43b',
+    glow: 'rgba(92, 124, 250, 0.64)',
     isGameMaster: false,
     isSpecialTitle: true,
   },
-  ceo: {
-    id: 'ceo',
-    label: 'CEO',
+  executive: {
+    id: 'executive',
+    label: 'Executive',
     minTrophies: 0,
     maxTrophies: null,
-    primary: '#f03e3e',
-    secondary: '#2e0d1a',
-    accent: '#ffd43b',
-    glow: 'rgba(240, 62, 62, 0.56)',
+    primary: '#22b8cf',
+    secondary: '#0a223d',
+    accent: '#e3fafc',
+    glow: 'rgba(34, 184, 207, 0.7)',
     isGameMaster: false,
     isSpecialTitle: true,
   },
@@ -189,7 +189,7 @@ export const GAME_MASTER_RANK: TitleRankInfo = {
 };
 
 export function isValidSpecialTitle(raw: unknown): raw is SpecialTitleId {
-  return raw === 'vip' || raw === 'chairman' || raw === 'ceo';
+  return raw === 'vip' || raw === 'chairman' || raw === 'executive';
 }
 
 export function isGameMasterAccount(email?: string | null, flag?: boolean): boolean {

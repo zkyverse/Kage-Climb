@@ -59,7 +59,7 @@ service cloud.firestore {
         (!('ownedEmotes' in data) || (data.ownedEmotes is list && data.ownedEmotes.size() <= 20)) &&
         (!('ownedNickStyles' in data) || (data.ownedNickStyles is list && data.ownedNickStyles.size() <= 40)) &&
         (!('equippedNickStyle' in data) || data.equippedNickStyle == null || (data.equippedNickStyle is string && data.equippedNickStyle.size() <= 40)) &&
-        (!('specialTitle' in data) || data.specialTitle == null || data.specialTitle in ['vip', 'chairman', 'ceo']) &&
+        (!('specialTitle' in data) || data.specialTitle == null || data.specialTitle in ['vip', 'chairman', 'executive']) &&
         (!('lastPlayedAtMs' in data) || data.lastPlayedAtMs == null || (data.lastPlayedAtMs is number && data.lastPlayedAtMs >= 0)) &&
         (!('topBestRank' in data) || data.topBestRank == null || (data.topBestRank is number && data.topBestRank >= 1 && data.topBestRank <= 100)) &&
         (!('top10Count' in data) || (data.top10Count is number && data.top10Count >= 0 && data.top10Count <= 10000)) &&
@@ -191,7 +191,7 @@ service cloud.firestore {
         (
           isGM() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'updatedAt']) &&
-          (!('specialTitle' in incoming()) || incoming().specialTitle == null || incoming().specialTitle in ['vip', 'chairman', 'ceo']) &&
+          (!('specialTitle' in incoming()) || incoming().specialTitle == null || incoming().specialTitle in ['vip', 'chairman', 'executive']) &&
           (!('ownedEmotes' in incoming()) || (incoming().ownedEmotes is list && incoming().ownedEmotes.size() <= 20)) &&
           (!('ownedSkins' in incoming()) || (incoming().ownedSkins is list && incoming().ownedSkins.size() <= 80)) &&
           (!('ownedNickStyles' in incoming()) || (incoming().ownedNickStyles is list && incoming().ownedNickStyles.size() <= 40)) &&
@@ -681,13 +681,13 @@ service cloud.firestore {
       allow delete: if isStaff();
     }
 
-    // --- GM-Locked Special Cosmetic Titles Registry (V.I.P, Chairman, CEO) ---
+    // --- GM-Locked Special Cosmetic Titles Registry (V.I.P, Chairman, Executive) ---
     match /special_titles/{targetUid} {
       allow get, list: if isSignedIn();
       allow create, update: if isGM() &&
         incoming().uid == targetUid &&
         incoming().username is string && incoming().username.size() >= 1 && incoming().username.size() <= 20 &&
-        incoming().title in ['vip', 'chairman', 'ceo'];
+        incoming().title in ['vip', 'chairman', 'executive'];
       allow delete: if isGM();
     }
 

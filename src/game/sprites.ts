@@ -896,6 +896,46 @@ function drawSkinAura(
     px(ctx, -11, sy1 - 1, 1, 4, '#ffd43b');
     px(ctx, 10, sy2, 2, 2, '#ffffff');
     px(ctx, 11, sy2 - 1, 1, 4, '#ffe066');
+  } else if (aura === 'love_hearts') {
+    const softPink = 0.14 + 0.06 * Math.sin(time * 3.8);
+    ctx.fillStyle = `rgba(255, 107, 157, ${softPink.toFixed(2)})`;
+    ctx.fillRect(-13, -15 + offsetY, 26, 30);
+    ctx.fillRect(-15, -11 + offsetY, 30, 22);
+    ctx.fillStyle = `rgba(255, 194, 215, ${(softPink * 0.7).toFixed(2)})`;
+    ctx.fillRect(-10, -13 + offsetY, 20, 26);
+
+    const bob1 = Math.round(Math.sin(time * 3.2) * 2);
+    const bob2 = Math.round(Math.cos(time * 3.6 + 1) * 2);
+    const bob3 = Math.round(Math.sin(time * 2.9 + 2) * 1.5);
+    const bob4 = Math.round(Math.cos(time * 3.4 + 2.5) * 1.5);
+    const rise1 = Math.round((time * 7) % 6);
+    const rise2 = Math.round((time * 6 + 3) % 6);
+
+    drawPixelHeart(ctx, -14, -10 + bob1 - Math.floor(rise1 / 2) + offsetY, '#ff4d6d', '#ffc2d7');
+    drawPixelHeart(ctx, 10, -12 + bob2 - Math.floor(rise2 / 2) + offsetY, '#ff6b9d', '#fff0f6');
+    drawPixelHeart(ctx, -13, 3 + bob3 + offsetY, '#ff87b2', '#ffe3ec');
+    drawPixelHeart(ctx, 11, 2 + bob4 + offsetY, '#ff4d6d', '#ffd4e5');
+    // Tiny floating heart specks near crown
+    px(ctx, -3, -16 - Math.floor(rise1 / 2) + offsetY, 2, 2, '#ff87b2');
+    px(ctx, 3, -15 - Math.floor(rise2 / 2) + offsetY, 2, 2, '#ffc2d7');
+  }
+}
+
+function drawPixelHeart(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  color: string,
+  highlight?: string
+): void {
+  px(ctx, x, y, 2, 1, color);
+  px(ctx, x + 3, y, 2, 1, color);
+  px(ctx, x, y + 1, 5, 1, color);
+  px(ctx, x, y + 2, 5, 1, color);
+  px(ctx, x + 1, y + 3, 3, 1, color);
+  px(ctx, x + 2, y + 4, 1, 1, color);
+  if (highlight) {
+    px(ctx, x + 1, y + 1, 1, 1, highlight);
   }
 }
 
@@ -1489,6 +1529,264 @@ function drawGmAvatarSprite(
 }
 
 /**
+ * Bespoke chubby, round, ultra-cute Panda Gemoy sprite with floating love-heart backdrop
+ * for all 4 animation poses (idle, cling, leap, ko) and emote compatibility.
+ */
+function drawPandaGemoySprite(
+  ctx: CanvasRenderingContext2D,
+  pose: 'idle' | 'cling' | 'leap' | 'ko',
+  flashWhite: boolean,
+  breath: number,
+  time: number,
+  emote?: { id: EmoteId; progress: number } | null
+): void {
+  const outline = flashWhite ? '#ffffff' : '#121218';
+  const furBlack = flashWhite ? '#ffffff' : '#191a22';
+  const furBlackHi = flashWhite ? '#ffffff' : '#323544';
+  const furWhite = flashWhite ? '#ffffff' : '#fbfcfd';
+  const furShade = flashWhite ? '#ffffff' : '#e2e6ef';
+  const blush = flashWhite ? '#ffffff' : '#ff87b2';
+  const earInner = flashWhite ? '#ffffff' : '#3b3e4f';
+  const eyeGlint = '#ffffff';
+  const nose = flashWhite ? '#ffffff' : '#181820';
+
+  if (!flashWhite) {
+    drawSkinAura(ctx, 'love_hearts', breath, time);
+  }
+
+  if (pose === 'idle') {
+    // Round chubby black ears with soft inner sheen so they stand out on dark backdrops
+    px(ctx, -9, -15 + breath, 5, 5, outline);
+    px(ctx, -8, -14 + breath, 3, 3, furBlack);
+    px(ctx, -7, -14 + breath, 2, 1, furBlackHi);
+    px(ctx, -7, -13 + breath, 1, 1, earInner);
+
+    px(ctx, 4, -15 + breath, 5, 5, outline);
+    px(ctx, 5, -14 + breath, 3, 3, furBlack);
+    px(ctx, 5, -14 + breath, 2, 1, furBlackHi);
+    px(ctx, 6, -13 + breath, 1, 1, earInner);
+
+    // Extra plump rounded head silhouette
+    px(ctx, -7, -13 + breath, 14, 1, outline);
+    px(ctx, -9, -12 + breath, 18, 2, outline);
+    px(ctx, -10, -10 + breath, 20, 7, outline);
+    px(ctx, -9, -3 + breath, 18, 2, outline);
+    px(ctx, -7, -1 + breath, 14, 1, outline);
+
+    // Snowy white chubby face fill
+    px(ctx, -7, -12 + breath, 14, 11, furWhite);
+    px(ctx, -8, -11 + breath, 16, 9, furWhite);
+    px(ctx, -9, -9 + breath, 18, 5, furWhite);
+    // Soft jaw/cheek lower rounding shade
+    px(ctx, -7, -2 + breath, 14, 1, furShade);
+    px(ctx, -8, -3 + breath, 2, 1, furShade);
+    px(ctx, 6, -3 + breath, 2, 1, furShade);
+
+    // Adorable panda eye patches & sparkling eyes (or startled eyes on Kaget emote)
+    if (emote?.id === 'sweat' && !flashWhite) {
+      px(ctx, -7, -9 + breath, 5, 5, furBlack);
+      px(ctx, 2, -9 + breath, 5, 5, furBlack);
+      px(ctx, -6, -8 + breath, 3, 3, '#ffffff');
+      px(ctx, -5, -7 + breath, 1, 2, nose);
+      px(ctx, 3, -8 + breath, 3, 3, '#ffffff');
+      px(ctx, 4, -7 + breath, 1, 2, nose);
+    } else {
+      px(ctx, -7, -9 + breath, 5, 4, furBlack);
+      px(ctx, -6, -10 + breath, 3, 1, furBlack);
+      px(ctx, -5, -8 + breath, 2, 2, '#0a0a0e');
+      if (!flashWhite) {
+        px(ctx, -5, -8 + breath, 1, 1, eyeGlint);
+        px(ctx, -3, -6 + breath, 1, 1, furBlackHi);
+      }
+
+      px(ctx, 2, -9 + breath, 5, 4, furBlack);
+      px(ctx, 3, -10 + breath, 3, 1, furBlack);
+      px(ctx, 3, -8 + breath, 2, 2, '#0a0a0e');
+      if (!flashWhite) {
+        px(ctx, 3, -8 + breath, 1, 1, eyeGlint);
+        px(ctx, 4, -6 + breath, 1, 1, furBlackHi);
+      }
+    }
+
+    // Sweet rosy pixel cheeks
+    if (!flashWhite) {
+      px(ctx, -8, -4 + breath, 2, 2, blush);
+      px(ctx, 6, -4 + breath, 2, 2, blush);
+    }
+
+    // Cute tiny button nose & happy little mouth
+    px(ctx, -1, -5 + breath, 2, 2, nose);
+    px(ctx, -2, -3 + breath, 1, 1, nose);
+    px(ctx, 0, -3 + breath, 1, 1, nose);
+    px(ctx, 1, -3 + breath, 1, 1, nose);
+    px(ctx, -1, -2 + breath, 2, 1, furShade);
+
+    // Extra round, fat & squishy panda belly!
+    px(ctx, -8, -1 + breath, 16, 2, outline);
+    px(ctx, -10, 1 + breath, 20, 9, outline);
+    px(ctx, -9, 10 + breath, 18, 2, outline);
+    px(ctx, -7, 12 + breath, 14, 1, outline);
+
+    // Black shoulder band wrap (classic panda vest)
+    px(ctx, -8, 0 + breath, 16, 4, furBlack);
+    px(ctx, -9, 1 + breath, 18, 3, furBlack);
+    px(ctx, -7, 0 + breath, 6, 1, furBlackHi);
+    px(ctx, 1, 0 + breath, 6, 1, furBlackHi);
+
+    // Plump pure-white round tummy
+    px(ctx, -7, 3 + breath, 14, 8, furWhite);
+    px(ctx, -8, 4 + breath, 16, 6, furWhite);
+    px(ctx, -6, 2 + breath, 12, 1, furWhite);
+    px(ctx, -5, 10 + breath, 10, 1, furShade);
+    px(ctx, -7, 9 + breath, 2, 1, furShade);
+    px(ctx, 5, 9 + breath, 2, 1, furShade);
+    // Tiny cute belly highlight curve
+    if (!flashWhite) {
+      px(ctx, -3, 4 + breath, 5, 2, '#ffffff');
+    }
+
+    // Stubby adorable black arms (animated for wave / clap / joget!)
+    const waving = emote?.id === 'wave';
+    const clapping = emote?.id === 'clap' && Math.sin(time * 22) > 0;
+    const dancing = emote?.id === 'joget';
+    const leftArmY = dancing ? (Math.sin(time * 12) > 0 ? -2 : 2) : 2;
+    const rightArmY = waving
+      ? -4 + Math.round(Math.sin(time * 14) * 2)
+      : dancing
+        ? Math.sin(time * 12) > 0
+          ? 2
+          : -2
+        : 2;
+
+    px(ctx, -12, leftArmY + breath, 4, 6, outline);
+    px(ctx, -11, leftArmY + 1 + breath, 2, 4, furBlack);
+    px(ctx, -11, leftArmY + 1 + breath, 1, 2, furBlackHi);
+
+    if (clapping) {
+      px(ctx, -2, 3 + breath, 5, 4, outline);
+      px(ctx, -1, 4 + breath, 3, 2, furBlack);
+    } else {
+      px(ctx, 8, rightArmY + breath, 4, 6, outline);
+      px(ctx, 9, rightArmY + 1 + breath, 2, 4, furBlack);
+      px(ctx, 10, rightArmY + 1 + breath, 1, 2, furBlackHi);
+    }
+
+    // Cute chubby stubby panda feet with tiny white toe sheen
+    px(ctx, -8, 11, 6, 5, outline);
+    px(ctx, -7, 12, 4, 3, furBlack);
+    px(ctx, -6, 12, 2, 1, furBlackHi);
+    if (!flashWhite) px(ctx, -6, 14, 2, 1, furShade);
+
+    px(ctx, 2, 11, 6, 5, outline);
+    px(ctx, 3, 12, 4, 3, furBlack);
+    px(ctx, 4, 12, 2, 1, furBlackHi);
+    if (!flashWhite) px(ctx, 4, 14, 2, 1, furShade);
+  } else if (pose === 'ko') {
+    // Tumbled dizzy round panda!
+    px(ctx, -10, -13, 5, 5, outline);
+    px(ctx, -9, -12, 3, 3, furBlack);
+    px(ctx, 5, -13, 5, 5, outline);
+    px(ctx, 6, -12, 3, 3, furBlack);
+
+    px(ctx, -10, -10, 20, 20, outline);
+    px(ctx, -8, -8, 16, 9, furWhite);
+    // Cute dizzy eye patches
+    px(ctx, -6, -6, 4, 4, furBlack);
+    px(ctx, 2, -6, 4, 4, furBlack);
+    if (!flashWhite) {
+      px(ctx, -5, -5, 2, 1, '#ffffff');
+      px(ctx, -4, -4, 1, 1, '#ffffff');
+      px(ctx, 3, -5, 2, 1, '#ffffff');
+      px(ctx, 4, -4, 1, 1, '#ffffff');
+      px(ctx, -7, -2, 2, 1, blush);
+      px(ctx, 5, -2, 2, 1, blush);
+    }
+    px(ctx, -1, -2, 2, 1, nose);
+    px(ctx, -8, 1, 16, 3, furBlack);
+    px(ctx, -8, 4, 16, 5, furWhite);
+    px(ctx, -9, 9, 5, 4, furBlack);
+    px(ctx, 4, 9, 5, 4, furBlack);
+  } else if (pose === 'leap') {
+    // Joyful flying puffball panda with tiny round white tail!
+    px(ctx, -12, 6, 4, 4, outline);
+    px(ctx, -11, 7, 2, 2, furWhite);
+
+    // Rounded ears
+    px(ctx, -8, -14, 5, 5, outline);
+    px(ctx, -7, -13, 3, 3, furBlack);
+    px(ctx, 3, -15, 5, 5, outline);
+    px(ctx, 4, -14, 3, 3, furBlack);
+
+    // Round body & head
+    px(ctx, -10, -11, 20, 19, outline);
+    px(ctx, -8, -9, 16, 8, furWhite);
+    px(ctx, 1, -7, 5, 4, furBlack);
+    px(ctx, 3, -6, 2, 2, '#0a0a0e');
+    if (!flashWhite) {
+      px(ctx, 3, -6, 1, 1, eyeGlint);
+      px(ctx, 5, -3, 2, 1, blush);
+    }
+    px(ctx, 5, -4, 2, 1, nose);
+
+    // Round belly with black shoulder wrap
+    px(ctx, -8, -1, 16, 3, furBlack);
+    px(ctx, -8, 2, 16, 6, furWhite);
+    px(ctx, -6, 7, 12, 1, furShade);
+    // Outstretched stubby paws
+    px(ctx, 7, 1, 4, 4, furBlack);
+    px(ctx, -10, 7, 5, 4, furBlack);
+    px(ctx, 4, 7, 5, 4, furBlack);
+  } else {
+    // Clinging / climbing profile hugging tree trunk with cute round white pom tail!
+    const bob = breath;
+    // Cute round pom-pom tail!
+    px(ctx, -11, 7 + bob, 4, 4, outline);
+    px(ctx, -10, 8 + bob, 2, 2, furWhite);
+
+    // Rounded black ears
+    px(ctx, -7, -15 + bob, 5, 5, outline);
+    px(ctx, -6, -14 + bob, 3, 3, furBlack);
+    px(ctx, -5, -14 + bob, 2, 1, furBlackHi);
+    px(ctx, 1, -15 + bob, 5, 5, outline);
+    px(ctx, 2, -14 + bob, 3, 3, furBlack);
+    px(ctx, 3, -14 + bob, 2, 1, furBlackHi);
+
+    // Plump rounded head facing trunk
+    px(ctx, -8, -12 + bob, 16, 11, outline);
+    px(ctx, -7, -11 + bob, 14, 9, furWhite);
+    px(ctx, -7, -3 + bob, 14, 1, furShade);
+
+    // Eye patch & happy bright eye facing trunk
+    px(ctx, 0, -9 + bob, 5, 4, furBlack);
+    px(ctx, 2, -8 + bob, 2, 2, '#0a0a0e');
+    if (!flashWhite) {
+      px(ctx, 2, -8 + bob, 1, 1, eyeGlint);
+      px(ctx, 4, -4 + bob, 2, 2, blush);
+    }
+    px(ctx, 5, -5 + bob, 2, 1, nose);
+
+    // Extra round plump panda belly clinging to trunk!
+    px(ctx, -9, -1 + bob, 18, 11, outline);
+    px(ctx, -8, 0 + bob, 16, 3, furBlack);
+    px(ctx, -7, 0 + bob, 6, 1, furBlackHi);
+    px(ctx, -7, 3 + bob, 14, 6, furWhite);
+    px(ctx, -6, 8 + bob, 12, 1, furShade);
+
+    // Cute stubby arm hugging the tree trunk
+    px(ctx, 6, 0 + bob, 6, 4, outline);
+    px(ctx, 7, 1 + bob, 4, 2, furBlack);
+    px(ctx, 7, 1 + bob, 2, 1, furBlackHi);
+
+    // Chubby rounded panda legs gripping trunk
+    px(ctx, -4, 9, 10, 5, outline);
+    px(ctx, -2, 10, 7, 3, furBlack);
+    px(ctx, -1, 10, 3, 1, furBlackHi);
+    px(ctx, -8, 10, 6, 6, outline);
+    px(ctx, -7, 11, 4, 4, furBlack);
+  }
+}
+
+/**
  * Draws the crisp retro pixel-art ninja with katana, headband, high-contrast rim highlight, and custom skins.
  */
 export function drawNinjaSprite(
@@ -1570,6 +1868,12 @@ export function drawNinjaSprite(
 
   if (skinDef.specialFeature === 'gm_avatar') {
     drawGmAvatarSprite(ctx, pose, flashWhite, breath, time, emote);
+    ctx.restore();
+    return;
+  }
+
+  if (skinDef.specialFeature === 'panda_gemoy') {
+    drawPandaGemoySprite(ctx, pose, flashWhite, breath, time, emote);
     ctx.restore();
     return;
   }

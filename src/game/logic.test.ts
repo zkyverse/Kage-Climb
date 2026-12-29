@@ -37,6 +37,7 @@ import {
   isGameMasterAccount,
   isValidGmNickname,
   isValidNicknameForRole,
+  isValidSpecialTitle,
   normalizeNicknameForRole,
   sanitizeGmNickname,
 } from './ranks';
@@ -54,6 +55,7 @@ import {
   getAllSkins,
   getEffectiveBundles,
   getNinjaSkin,
+  isSkinLimitedOffer,
   isSkinUnlocked,
   registerCustomSkins,
   resolveBundlePricing,
@@ -76,6 +78,14 @@ import {
   getAccountLevelInfo,
   getAccountLevelTier,
 } from './levels';
+import {
+  SKIN_AURA_IDS,
+  SKIN_FACE_IDS,
+  SKIN_HEADGEAR_IDS,
+  SKIN_SCARF_IDS,
+  sanitizeGeneratedSkinBlueprint,
+  sanitizeHexColor,
+} from './skinBlueprint';
 
 function seededRng(seed: number): () => number {
   return createSeededRng(seed);
@@ -482,9 +492,26 @@ test('random 5-char alphanumeric guild tags, deterministic fallback, search, cha
 });
 
 test('skins unlock logic (GM unlocks all), affordability, and Santa Rusa 2026 metadata', () => {
-  assert.equal(NINJA_SKINS.length, 25);
-  assert.equal(NINJA_SKINS.filter((s) => !s.gmOnly).length, 24);
-  assert.equal(NINJA_SKINS.filter((s) => s.rarity === 'legend').length, 11);
+  assert.equal(NINJA_SKINS.length, 26);
+  assert.equal(NINJA_SKINS.filter((s) => !s.gmOnly).length, 25);
+  assert.equal(NINJA_SKINS.filter((s) => s.rarity === 'legend').length, 12);
+
+  const panda = getNinjaSkin('panda_gemoy');
+  assert.equal(panda.rarity, 'legend');
+  assert.equal(panda.currency, 'idr');
+  assert.equal(panda.price, 15000);
+  assert.equal(panda.limitedOffer, true);
+  assert.equal(panda.specialFeature, 'panda_gemoy');
+  assert.equal(panda.parts?.aura, 'love_hearts');
+  const pandaDefaultPricing = resolveSkinPricing(panda, null);
+  assert.equal(pandaDefaultPricing.hasDiscount, false);
+  assert.equal(pandaDefaultPricing.finalPrice, 15000);
+  const pandaGmPromo = resolveSkinPricing(panda, {
+    panda_gemoy: { discountEnabled: true, discountPrice: 12000 },
+  });
+  assert.equal(pandaGmPromo.hasDiscount, true);
+  assert.equal(pandaGmPromo.finalPrice, 12000);
+  assert.equal(pandaGmPromo.discountPercent, 20);
 
   const sutra = getNinjaSkin('sutra_noir');
   assert.equal(sutra.currency, 'souls');
@@ -589,12 +616,14 @@ test('Friday 15:00-16:00 WIB automatic 2x Coin Rain vs GM 3x override, snow even
   assert.equal(picked.collectedSnowflake, true);
   assert.equal(picked.nextState.snowflakes, 1);
 
-  // Title priority: Game Master > CEO/Chairman/V.I.P > trophy rank
-  assert.equal(getTitleRank(500, true, 'ceo').label, 'Game Master');
-  assert.equal(getTitleRank(0, false, 'ceo').label, 'CEO');
+  // Title priority: Game Master > Executive/Chairman/V.I.P > trophy rank (CEO removed)
+  assert.equal(getTitleRank(500, true, 'executive').label, 'Game Master');
+  assert.equal(getTitleRank(0, false, 'executive').label, 'Executive');
   assert.equal(getTitleRank(0, false, 'chairman').label, 'Chairman');
   assert.equal(getTitleRank(0, false, 'vip').label, 'V.I.P');
   assert.equal(getTitleRank(100, false, null).label, 'Ninja Kilat');
+  assert.equal(isValidSpecialTitle('ceo' as never), false);
+  assert.equal(isValidSpecialTitle('executive'), true);
 });
 
 test('duel branch layouts stay 100% identical even when coinMultiplier, snowActive, or soulActive differ', () => {
@@ -1151,6 +1180,141 @@ test('new Crystal/Soul skins, Lv.50 Kaisar Emas reward, dynamic pricing discount
   ];
   assert.equal(getEffectiveBundles(mixed, false).length, 1);
   assert.equal(getEffectiveBundles(mixed, true).length, 2);
+
+  // Dynamic Limited Offer overrides (add, remove, custom badge/subtitle & discount)
+  assert.equal(isSkinLimitedOffer(getNinjaSkin('panda_gemoy'), null), true);
+  assert.equal(
+    isSkinLimitedOffer(getNinjaSkin('panda_gemoy'), { panda_gemoy: { limitedOffer: false } }),
+    false
+  );
+  assert.equal(isSkinLimitedOffer(getNinjaSkin('kaisar_naga_emas'), null), false);
+  const promoOverrides = {
+    kaisar_naga_emas: {
+      limitedOffer: true,
+      limitedBadge: 'FLASH SALE',
+      limitedSubtitle: 'Promo naga emas spesial akhir pekan!',
+      currency: 'idr' as const,
+      price: 25000,
+      discountEnabled: true,
+      discountPrice: 15000,
+      active: true,
+    },
+  };
+  assert.equal(isSkinLimitedOffer(getNinjaSkin('kaisar_naga_emas'), promoOverrides), true);
+  const resolvedPromo = resolveSkinPricing(getNinjaSkin('kaisar_naga_emas'), promoOverrides);
+  assert.equal(resolvedPromo.limitedOffer, true);
+  assert.equal(resolvedPromo.limitedBadge, 'FLASH SALE');
+  assert.equal(resolvedPromo.limitedSubtitle, 'Promo naga emas spesial akhir pekan!');
+  assert.equal(resolvedPromo.currency, 'idr');
+  assert.equal(resolvedPromo.originalPrice, 25000);
+  assert.equal(resolvedPromo.finalPrice, 15000);
+  assert.equal(resolvedPromo.hasDiscount, true);
+  assert.equal(resolvedPromo.discountPercent, 40);
+});
+
+test('active Executive (Co-GM) temporarily unlocks all non-GM shop skins, nick styles, and emotes', () => {
+  // Paid skins unlock for active Executive, stay locked once revoked
+  assert.equal(isSkinUnlocked('panda_gemoy', ['default'], false, 1, false), false);
+  assert.equal(isSkinUnlocked('panda_gemoy', ['default'], false, 1, true), true);
+  assert.equal(isSkinUnlocked('kaisar_emas_50', ['default'], false, 1, true), true);
+  assert.equal(isSkinUnlocked('shogun_celestial', ['default'], false, 1, true), true);
+  // GM-exclusive creator avatar stays strictly restricted to GM Utama
+  assert.equal(isSkinUnlocked('gm_creator', ['default'], false, 100, true), false);
+  assert.equal(isSkinUnlocked('gm_creator', ['default'], true, 1, false), true);
+
+  // Paid nick styles unlock while Executive
+  assert.equal(isNickStyleUnlocked('grad_imperial', ['default'], false, false), false);
+  assert.equal(isNickStyleUnlocked('grad_imperial', ['default'], false, true), true);
+
+  // Paid emotes unlock while Executive
+  assert.equal(isEmoteUnlocked('taunt_laugh', ['wave'], false, false), false);
+  assert.equal(isEmoteUnlocked('taunt_laugh', ['wave'], false, true), true);
+  assert.equal(isEmoteUnlocked('shocked_face', ['wave'], false, true), true);
+});
+
+test('AI skin blueprint sanitizer enforces allowlists, hex colors, safe prices, and vault default', () => {
+  // Valid AI output preserved cleanly, defaults active: false (vault first until ACC)
+  const valid = sanitizeGeneratedSkinBlueprint(
+    {
+      name: 'Naga Api Emas',
+      description: 'Ninja naga emas dengan sayap phoenix membara.',
+      rarity: 'legend',
+      currency: 'idr',
+      price: 15000,
+      yearBadge: '2026',
+      parts: {
+        headgear: 'dragon_horns_gold',
+        face: 'glow_eyes',
+        scarf: 'phoenix_wings',
+        aura: 'imperial_gold',
+      },
+      palette: {
+        suitDark: '#1A0B0E',
+        suitMid: '#7F1D1D',
+        suitRim: '#F59E0B',
+        skin: '#F2C9A0',
+        eye: '#FEF08A',
+        band: '#D97706',
+        bandLight: '#FDE68A',
+        belt: '#92400E',
+        steel: '#FCD34D',
+        trim: '#FBBF24',
+        boots: '#110C1C',
+        scarfA: '#EF4444',
+        scarfB: '#F59E0B',
+      },
+    },
+    2026
+  );
+  assert.equal(valid.name, 'Naga Api Emas');
+  assert.equal(valid.rarity, 'legend');
+  assert.equal(valid.currency, 'idr');
+  assert.equal(valid.price, 15000);
+  assert.equal(valid.parts.headgear, 'dragon_horns_gold');
+  assert.equal(valid.parts.scarf, 'phoenix_wings');
+  assert.equal(valid.palette.suitDark, '#1a0b0e');
+  assert.equal(valid.active, false);
+  assert.equal(valid.isCustom, true);
+
+  // Invalid / injected values safely clamped and defaulted
+  const dirty = sanitizeGeneratedSkinBlueprint(
+    {
+      name: '<b>Hacker Skin</b>',
+      description: 'A'.repeat(250),
+      rarity: 'mythic_fake',
+      currency: 'free',
+      price: -999999,
+      yearBadge: '2026!!',
+      parts: {
+        headgear: 'laser_hat_999',
+        face: 'unknown_face',
+        scarf: 'jetpack',
+        aura: 'rainbow_boom',
+      },
+      palette: {
+        suitDark: 'javascript:alert(1)',
+        suitMid: '#123',
+        eye: 'red',
+      },
+    },
+    2026
+  );
+  assert.equal(dirty.name.includes('<'), false);
+  assert.ok(dirty.description.length <= 140);
+  assert.equal(dirty.rarity, 'epic');
+  assert.equal(dirty.currency, 'idr');
+  assert.equal(dirty.price, 1000);
+  assert.equal(dirty.yearBadge, '2026');
+  assert.ok((SKIN_HEADGEAR_IDS as readonly string[]).includes(dirty.parts.headgear));
+  assert.ok((SKIN_FACE_IDS as readonly string[]).includes(dirty.parts.face));
+  assert.ok((SKIN_SCARF_IDS as readonly string[]).includes(dirty.parts.scarf));
+  assert.ok((SKIN_AURA_IDS as readonly string[]).includes(dirty.parts.aura));
+  assert.match(dirty.palette.suitDark, /^#[0-9a-f]{6}$/);
+  assert.match(dirty.palette.suitMid, /^#[0-9a-f]{6}$/);
+  assert.match(dirty.palette.eye, /^#[0-9a-f]{6}$/);
+  assert.equal(dirty.active, false);
+  assert.equal(sanitizeHexColor('#AABBCC', '#000000'), '#aabbcc');
+  assert.equal(sanitizeHexColor('bad', '#123456'), '#123456');
 });
 
 

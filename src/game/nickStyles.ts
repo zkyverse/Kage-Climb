@@ -127,10 +127,11 @@ export function getNickStyleDef(styleId?: string | null): NickStyleDef {
 export function isNickStyleUnlocked(
   styleId: string,
   ownedStyles: ReadonlyArray<string>,
-  isGameMaster: boolean
+  isGameMaster: boolean,
+  isExecutive = false
 ): boolean {
   if (styleId === 'default') return true;
-  if (isGameMaster) return true;
+  if (isGameMaster || isExecutive) return true;
   return ownedStyles.includes(styleId);
 }
 

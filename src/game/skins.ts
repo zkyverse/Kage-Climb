@@ -23,6 +23,7 @@ export type BuiltinSkinId =
   | 'samurai_bulan_darah'
   | 'malaikat_jatuh'
   | 'kaisar_emas_50'
+  | 'panda_gemoy'
   | 'gm_creator';
 
 export type NinjaSkinId = string;
@@ -89,7 +90,8 @@ export type SkinAuraId =
   | 'sakura'
   | 'venom_mist'
   | 'blood_moon'
-  | 'imperial_gold';
+  | 'imperial_gold'
+  | 'love_hearts';
 
 export interface SkinParts {
   headgear: SkinHeadgearId;
@@ -126,7 +128,8 @@ export interface NinjaSkinDef {
   unlockLevel?: number;
   description: string;
   yearBadge?: string;
-  specialFeature?: 'antlers' | 'dragon' | 'celestial' | 'gm_avatar';
+  specialFeature?: 'antlers' | 'dragon' | 'celestial' | 'gm_avatar' | 'panda_gemoy';
+  limitedOffer?: boolean;
   parts?: SkinParts;
   palette: NinjaSkinPalette;
   isCustom?: boolean;
@@ -140,6 +143,9 @@ export interface SkinPriceOverride {
   discountPrice?: number | null;
   discountEnabled?: boolean;
   active?: boolean;
+  limitedOffer?: boolean;
+  limitedBadge?: string;
+  limitedSubtitle?: string;
 }
 
 export interface ResolvedSkinPricing {
@@ -149,6 +155,9 @@ export interface ResolvedSkinPricing {
   hasDiscount: boolean;
   discountPercent: number;
   active: boolean;
+  limitedOffer: boolean;
+  limitedBadge?: string;
+  limitedSubtitle?: string;
 }
 
 export interface ShopBundleDef {
@@ -235,6 +244,7 @@ export const AURA_OPTIONS: Array<{ id: SkinAuraId; label: string }> = [
   { id: 'venom_mist', label: 'Kabut Racun' },
   { id: 'blood_moon', label: 'Bulan Darah' },
   { id: 'imperial_gold', label: 'Emas Kaisar' },
+  { id: 'love_hearts', label: 'Hati Cinta' },
 ];
 
 export const RARITY_META: Record<SkinRarity, { label: string; color: string }> = {
@@ -884,6 +894,36 @@ export const NINJA_SKINS: NinjaSkinDef[] = [
       scarfB: '#fff9db',
     },
   },
+  // --- Exclusive Limited-Offer QRIS Skin (No Emote Bundled) ---
+  {
+    id: 'panda_gemoy',
+    name: 'Panda Gemoy',
+    rarity: 'legend',
+    rarityLabel: 'Penawaran Terbatas',
+    rarityColor: '#ff87b2',
+    currency: 'idr',
+    price: 15000,
+    yearBadge: 'LIMITED',
+    limitedOffer: true,
+    specialFeature: 'panda_gemoy',
+    description: 'Panda bulat gemoy edisi penawaran terbatas berlatar penuh cinta!',
+    parts: { headgear: 'none', face: 'classic', scarf: 'short', aura: 'love_hearts' },
+    palette: {
+      suitDark: '#16161b',
+      suitMid: '#f8f9fa',
+      suitRim: '#ffffff',
+      skin: '#f8f9fa',
+      eye: '#141418',
+      band: '#ff6b9d',
+      bandLight: '#ffc2d7',
+      belt: '#18181f',
+      steel: '#ffffff',
+      trim: '#ff87b2',
+      boots: '#18181f',
+      scarfA: '#ff6b9d',
+      scarfB: '#ffd4e5',
+    },
+  },
   // --- GM-Exclusive Personal Avatar (Hidden from non-GM shops) ---
   {
     id: 'gm_creator',
@@ -1181,12 +1221,30 @@ export const DEFAULT_SHOP_BUNDLES: ShopBundleDef[] = [
   },
 ];
 
+export function isSkinLimitedOffer(
+  skin: NinjaSkinDef,
+  overrides?: Record<string, SkinPriceOverride> | null
+): boolean {
+  const ov = overrides?.[skin.id];
+  if (ov?.limitedOffer !== undefined) return Boolean(ov.limitedOffer);
+  return Boolean(skin.limitedOffer);
+}
+
 export function resolveSkinPricing(
   skin: NinjaSkinDef,
   overrides?: Record<string, SkinPriceOverride> | null
 ): ResolvedSkinPricing {
   const ov = overrides?.[skin.id];
   const active = ov?.active !== undefined ? ov.active !== false : skin.active !== false;
+  const limitedOffer = ov?.limitedOffer !== undefined ? Boolean(ov.limitedOffer) : Boolean(skin.limitedOffer);
+  const limitedBadge =
+    typeof ov?.limitedBadge === 'string' && ov.limitedBadge.trim().length > 0
+      ? ov.limitedBadge.trim().slice(0, 20)
+      : undefined;
+  const limitedSubtitle =
+    typeof ov?.limitedSubtitle === 'string' && ov.limitedSubtitle.trim().length > 0
+      ? ov.limitedSubtitle.trim().slice(0, 120)
+      : undefined;
 
   // Level-gated milestone rewards stay free & unlocked by level
   if (skin.unlockLevel && skin.unlockLevel > 0) {
@@ -1197,6 +1255,9 @@ export function resolveSkinPricing(
       hasDiscount: false,
       discountPercent: 0,
       active,
+      limitedOffer,
+      limitedBadge,
+      limitedSubtitle,
     };
   }
 
@@ -1244,6 +1305,9 @@ export function resolveSkinPricing(
     hasDiscount,
     discountPercent,
     active,
+    limitedOffer,
+    limitedBadge,
+    limitedSubtitle,
   };
 }
 
@@ -1279,12 +1343,13 @@ export function isSkinUnlocked(
   skinId: NinjaSkinId,
   ownedSkins: ReadonlyArray<string>,
   isGameMaster: boolean,
-  accountLevel = 1
+  accountLevel = 1,
+  isExecutive = false
 ): boolean {
   const skinDef = getNinjaSkin(skinId);
   if (skinDef.gmOnly) return isGameMaster;
   if (skinId === 'default') return true;
-  if (isGameMaster) return true;
+  if (isGameMaster || isExecutive) return true;
   if (skinDef.unlockLevel && skinDef.unlockLevel > 0 && accountLevel >= skinDef.unlockLevel) {
     return true;
   }

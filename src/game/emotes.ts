@@ -93,10 +93,11 @@ export function getEmoteDef(id?: string | null): EmoteDef {
 export function isEmoteUnlocked(
   emoteId: EmoteId | string,
   ownedEmotes: ReadonlyArray<string> | undefined | null,
-  isGameMaster = false
+  isGameMaster = false,
+  isExecutive = false
 ): boolean {
   if (emoteId === 'wave') return true;
-  if (isGameMaster) return true;
+  if (isGameMaster || isExecutive) return true;
   if (!ownedEmotes || !Array.isArray(ownedEmotes)) return false;
   return ownedEmotes.includes(emoteId);
 }
