@@ -113,6 +113,18 @@ export interface LevelLeaderboardEntry {
   updatedAt: number;
 }
 
+export interface TrophyLeaderboardEntry {
+  id: string;
+  uid: string;
+  name: string;
+  trophies: number;
+  title?: string;
+  specialTitle?: SpecialTitleId | null;
+  isGameMaster?: boolean;
+  nickStyle?: string | null;
+  updatedAt: number;
+}
+
 export interface RunSummary {
   mode: GameMode;
   outcome: 'gameover' | 'victory';

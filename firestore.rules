@@ -29,7 +29,10 @@ service cloud.firestore {
 
     // --- Validation Blueprints ---
     function isGM() {
-      return isSignedIn() && request.auth.token.email == 'pandurizky377@gmail.com';
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'pandurizky377@gmail.com';
     }
     function isCoGM() {
       return isSignedIn() && exists(/databases/$(database)/documents/co_gms/$(request.auth.uid));
@@ -40,7 +43,7 @@ service cloud.firestore {
 
     function isValidUserPublic(data, uid) {
       return data.keys().hasAll(['uid', 'username', 'usernameLower', 'displayName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedEmotes', 'ownedNickStyles', 'equippedNickStyle', 'specialTitle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'lastSeasonLabel', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedEmotes', 'ownedNickStyles', 'equippedNickStyle', 'specialTitle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'lastSeasonLabel', 'createdAt', 'updatedAt']) &&
         data.uid is string && data.uid == uid &&
         (isValidUsername(data.username) || (isGM() && isValidGmUsername(data.username))) &&
         isValidUsernameLower(data.usernameLower) &&
@@ -52,6 +55,7 @@ service cloud.firestore {
         (!('coins' in data) || (data.coins is number && data.coins >= 0 && data.coins <= 10000000)) &&
         (!('crystals' in data) || (data.crystals is number && data.crystals >= 0 && data.crystals <= 10000000)) &&
         (!('snowflakes' in data) || (data.snowflakes is number && data.snowflakes >= 0 && data.snowflakes <= 10000000)) &&
+        (!('snowEpoch' in data) || (data.snowEpoch is number && data.snowEpoch >= 0 && data.snowEpoch <= 100000)) &&
         (!('eventTokens' in data) || (data.eventTokens is number && data.eventTokens >= 0 && data.eventTokens <= 10000000)) &&
         (!('souls' in data) || (data.souls is number && data.souls >= 0 && data.souls <= 10000000)) &&
         (!('ownedSkins' in data) || (data.ownedSkins is list && data.ownedSkins.size() <= 80)) &&
@@ -95,7 +99,7 @@ service cloud.firestore {
         data.title is string &&
         data.title.size() >= 1 &&
         data.title.size() <= 24 &&
-        (data.title != 'Game Master' || request.auth.token.email == 'pandurizky377@gmail.com')
+        (data.title != 'Game Master' || isGM())
       );
     }
 
@@ -109,7 +113,7 @@ service cloud.firestore {
         data.bestCombo is number && data.bestCombo >= 0 && data.bestCombo <= 50000 &&
         data.biome in ['dusk', 'moonlit', 'crimson'] &&
         isValidScoreTitle(data) &&
-        (!('isGameMaster' in data) || (data.isGameMaster is bool && (data.isGameMaster == false || request.auth.token.email == 'pandurizky377@gmail.com'))) &&
+        (!('isGameMaster' in data) || (data.isGameMaster is bool && (data.isGameMaster == false || isGM()))) &&
         data.createdAt == request.time;
     }
 
@@ -122,7 +126,7 @@ service cloud.firestore {
         data.height is number && data.height == 80 &&
         data.bestCombo is number && data.bestCombo >= 0 && data.bestCombo <= 5000 &&
         isValidScoreTitle(data) &&
-        (!('isGameMaster' in data) || (data.isGameMaster is bool && (data.isGameMaster == false || request.auth.token.email == 'pandurizky377@gmail.com'))) &&
+        (!('isGameMaster' in data) || (data.isGameMaster is bool && (data.isGameMaster == false || isGM()))) &&
         data.createdAt == request.time;
     }
 
@@ -171,12 +175,30 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && (
         (
+          isGM() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'trophies', 'accountExp', 'accountLevel', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'updatedAt']) &&
+          (!('specialTitle' in incoming().diff(existing()).affectedKeys()) || incoming().specialTitle == null || incoming().specialTitle in ['vip', 'chairman', 'executive']) &&
+          (!('ownedEmotes' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedEmotes is list && incoming().ownedEmotes.size() <= 20)) &&
+          (!('ownedSkins' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedSkins is list && incoming().ownedSkins.size() <= 80)) &&
+          (!('ownedNickStyles' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedNickStyles is list && incoming().ownedNickStyles.size() <= 40)) &&
+          (!('trophies' in incoming().diff(existing()).affectedKeys()) || (incoming().trophies is number && incoming().trophies >= 0 && incoming().trophies <= 1000000)) &&
+          (!('accountExp' in incoming().diff(existing()).affectedKeys()) || (incoming().accountExp is number && incoming().accountExp >= 0 && incoming().accountExp <= 1000000000)) &&
+          (!('accountLevel' in incoming().diff(existing()).affectedKeys()) || (incoming().accountLevel is number && incoming().accountLevel >= 1 && incoming().accountLevel <= 100000)) &&
+          (!('coins' in incoming().diff(existing()).affectedKeys()) || (incoming().coins is number && incoming().coins >= 0 && incoming().coins <= 10000000)) &&
+          (!('crystals' in incoming().diff(existing()).affectedKeys()) || (incoming().crystals is number && incoming().crystals >= 0 && incoming().crystals <= 10000000)) &&
+          (!('snowflakes' in incoming().diff(existing()).affectedKeys()) || (incoming().snowflakes is number && incoming().snowflakes >= 0 && incoming().snowflakes <= 10000000)) &&
+          (!('snowEpoch' in incoming().diff(existing()).affectedKeys()) || (incoming().snowEpoch is number && incoming().snowEpoch >= 0 && incoming().snowEpoch <= 100000)) &&
+          (!('eventTokens' in incoming().diff(existing()).affectedKeys()) || (incoming().eventTokens is number && incoming().eventTokens >= 0 && incoming().eventTokens <= 10000000)) &&
+          (!('souls' in incoming().diff(existing()).affectedKeys()) || (incoming().souls is number && incoming().souls >= 0 && incoming().souls <= 10000000)) &&
+          incoming().updatedAt == request.time
+        ) ||
+        (
           isOwner(userId) &&
           isValidUserPublic(incoming(), userId) &&
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedNickStyles', 'equippedNickStyle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'lastSeasonLabel', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedNickStyles', 'equippedNickStyle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'lastSeasonLabel', 'updatedAt']) &&
           (
             !('accountExp' in incoming().diff(existing()).affectedKeys()) ||
             (
@@ -187,15 +209,6 @@ service cloud.firestore {
               )
             )
           )
-        ) ||
-        (
-          isGM() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'updatedAt']) &&
-          (!('specialTitle' in incoming()) || incoming().specialTitle == null || incoming().specialTitle in ['vip', 'chairman', 'executive']) &&
-          (!('ownedEmotes' in incoming()) || (incoming().ownedEmotes is list && incoming().ownedEmotes.size() <= 20)) &&
-          (!('ownedSkins' in incoming()) || (incoming().ownedSkins is list && incoming().ownedSkins.size() <= 80)) &&
-          (!('ownedNickStyles' in incoming()) || (incoming().ownedNickStyles is list && incoming().ownedNickStyles.size() <= 40)) &&
-          incoming().updatedAt == request.time
         )
       );
     }
@@ -230,55 +243,119 @@ service cloud.firestore {
     match /scores_classic/{scoreId} {
       allow get: if isValidId(scoreId);
       allow list: if resource.data.score >= 1;
-      allow create: if isValidId(scoreId) && isSignedIn() && scoreId == request.auth.uid && isValidClassicScore(incoming());
-      allow update: if isValidId(scoreId) && isSignedIn() &&
-        existing().uid == request.auth.uid &&
-        incoming().uid == existing().uid &&
-        isValidClassicScore(incoming()) && (
-          incoming().score > existing().score ||
-          (
-            incoming().score == existing().score &&
-            incoming().height == existing().height &&
-            incoming().bestCombo == existing().bestCombo &&
-            incoming().biome == existing().biome &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'title', 'isGameMaster', 'createdAt'])
+      allow create: if isValidId(scoreId) && isSignedIn() && (
+        (
+          isGM() &&
+          incoming().keys().hasAll(['uid', 'playerName', 'score', 'height', 'bestCombo', 'biome', 'createdAt']) &&
+          incoming().keys().hasOnly(['uid', 'playerName', 'score', 'height', 'bestCombo', 'biome', 'title', 'isGameMaster', 'createdAt']) &&
+          incoming().uid == scoreId &&
+          incoming().score is number && incoming().score >= 1 && incoming().score <= 500000 &&
+          incoming().height is number && incoming().height >= 1 && incoming().height <= 50000 &&
+          incoming().bestCombo is number && incoming().bestCombo >= 0 && incoming().bestCombo <= 50000 &&
+          incoming().biome in ['dusk', 'moonlit', 'crimson'] &&
+          incoming().createdAt == request.time
+        ) ||
+        (scoreId == request.auth.uid && isValidClassicScore(incoming()))
+      );
+      allow update: if isValidId(scoreId) && isSignedIn() && (
+        (
+          isGM() &&
+          incoming().uid == scoreId &&
+          incoming().score is number && incoming().score >= 1 && incoming().score <= 500000 &&
+          incoming().height is number && incoming().height >= 1 && incoming().height <= 50000 &&
+          incoming().bestCombo is number && incoming().bestCombo >= 0 && incoming().bestCombo <= 50000 &&
+          incoming().biome in ['dusk', 'moonlit', 'crimson'] &&
+          incoming().createdAt == request.time
+        ) ||
+        (
+          'uid' in existing() &&
+          existing().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          isValidClassicScore(incoming()) && (
+            incoming().score > existing().score ||
+            (
+              incoming().score == existing().score &&
+              incoming().height == existing().height &&
+              incoming().bestCombo == existing().bestCombo &&
+              incoming().biome == existing().biome &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'title', 'isGameMaster', 'createdAt'])
+            )
           )
-        );
+        )
+      );
       allow delete: if isGM();
     }
 
     match /scores_rush/{scoreId} {
       allow get: if isValidId(scoreId);
       allow list: if resource.data.height == 80;
-      allow create: if isValidId(scoreId) && isSignedIn() && scoreId == request.auth.uid && isValidRushScore(incoming());
-      allow update: if isValidId(scoreId) && isSignedIn() &&
-        existing().uid == request.auth.uid &&
-        incoming().uid == existing().uid &&
-        isValidRushScore(incoming()) && (
-          incoming().timeMs < existing().timeMs ||
-          (
-            incoming().timeMs == existing().timeMs &&
-            incoming().height == existing().height &&
-            incoming().bestCombo == existing().bestCombo &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'title', 'isGameMaster', 'createdAt'])
+      allow create: if isValidId(scoreId) && isSignedIn() && (
+        (
+          isGM() &&
+          incoming().keys().hasAll(['uid', 'playerName', 'timeMs', 'height', 'bestCombo', 'createdAt']) &&
+          incoming().keys().hasOnly(['uid', 'playerName', 'timeMs', 'height', 'bestCombo', 'title', 'isGameMaster', 'createdAt']) &&
+          incoming().uid == scoreId &&
+          incoming().timeMs is number && incoming().timeMs >= 1000 && incoming().timeMs <= 600000 &&
+          incoming().height == 80 &&
+          incoming().bestCombo is number && incoming().bestCombo >= 0 && incoming().bestCombo <= 5000 &&
+          incoming().createdAt == request.time
+        ) ||
+        (scoreId == request.auth.uid && isValidRushScore(incoming()))
+      );
+      allow update: if isValidId(scoreId) && isSignedIn() && (
+        (
+          isGM() &&
+          incoming().uid == scoreId &&
+          incoming().timeMs is number && incoming().timeMs >= 1000 && incoming().timeMs <= 600000 &&
+          incoming().height == 80 &&
+          incoming().bestCombo is number && incoming().bestCombo >= 0 && incoming().bestCombo <= 5000 &&
+          incoming().createdAt == request.time
+        ) ||
+        (
+          'uid' in existing() &&
+          existing().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          isValidRushScore(incoming()) && (
+            incoming().timeMs < existing().timeMs ||
+            (
+              incoming().timeMs == existing().timeMs &&
+              incoming().height == existing().height &&
+              incoming().bestCombo == existing().bestCombo &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'title', 'isGameMaster', 'createdAt'])
+            )
           )
-        );
+        )
+      );
       allow delete: if isGM();
     }
 
     match /scores_level/{scoreId} {
       allow get: if isValidId(scoreId);
       allow list: if resource.data.accountExp >= 1;
-      allow create, update: if isValidId(scoreId) && isSignedIn() && scoreId == request.auth.uid &&
-        incoming().keys().hasAll(['uid', 'playerName', 'accountExp', 'accountLevel', 'updatedAt']) &&
-        incoming().keys().hasOnly(['uid', 'playerName', 'accountExp', 'accountLevel', 'title', 'isGameMaster', 'updatedAt']) &&
-        incoming().uid is string && incoming().uid == request.auth.uid &&
-        incoming().playerName is string && incoming().playerName.size() >= 1 && incoming().playerName.size() <= 20 &&
-        incoming().accountExp is number && incoming().accountExp >= 1 && incoming().accountExp <= 1000000000 &&
-        incoming().accountLevel is number && incoming().accountLevel >= 1 && incoming().accountLevel <= 100000 &&
-        (!('isGameMaster' in incoming()) || (incoming().isGameMaster is bool && (incoming().isGameMaster == false || isGM()))) &&
-        isValidScoreTitle(incoming()) &&
-        incoming().updatedAt == request.time;
+      allow create, update: if isValidId(scoreId) && isSignedIn() && (
+        (
+          isGM() &&
+          incoming().keys().hasAll(['uid', 'playerName', 'accountExp', 'accountLevel', 'updatedAt']) &&
+          incoming().keys().hasOnly(['uid', 'playerName', 'accountExp', 'accountLevel', 'title', 'isGameMaster', 'updatedAt']) &&
+          incoming().uid == scoreId &&
+          incoming().playerName is string && incoming().playerName.size() >= 1 && incoming().playerName.size() <= 20 &&
+          incoming().accountExp is number && incoming().accountExp >= 0 && incoming().accountExp <= 1000000000 &&
+          incoming().accountLevel is number && incoming().accountLevel >= 1 && incoming().accountLevel <= 100000 &&
+          incoming().updatedAt == request.time
+        ) ||
+        (
+          scoreId == request.auth.uid &&
+          incoming().keys().hasAll(['uid', 'playerName', 'accountExp', 'accountLevel', 'updatedAt']) &&
+          incoming().keys().hasOnly(['uid', 'playerName', 'accountExp', 'accountLevel', 'title', 'isGameMaster', 'updatedAt']) &&
+          incoming().uid is string && incoming().uid == request.auth.uid &&
+          incoming().playerName is string && incoming().playerName.size() >= 1 && incoming().playerName.size() <= 20 &&
+          incoming().accountExp is number && incoming().accountExp >= 1 && incoming().accountExp <= 1000000000 &&
+          incoming().accountLevel is number && incoming().accountLevel >= 1 && incoming().accountLevel <= 100000 &&
+          (!('isGameMaster' in incoming()) || (incoming().isGameMaster is bool && (incoming().isGameMaster == false || isGM()))) &&
+          isValidScoreTitle(incoming()) &&
+          incoming().updatedAt == request.time
+        )
+      );
       allow delete: if isGM();
     }
 
@@ -367,6 +444,15 @@ service cloud.firestore {
         (!('invitedUids' in incoming()) || (incoming().invitedUids is list && incoming().invitedUids.size() <= 50));
 
       allow update: if isValidId(guildId) && isSignedIn() && (
+        // 0. GM Utama direct edit of guild level, EXP, wins, losses (first so legacy fields never block GM)
+        (
+          isGM() &&
+          incoming().exp is number && incoming().exp >= 0 && incoming().exp <= 10000000 &&
+          incoming().level is number && incoming().level >= 1 && incoming().level <= 99 &&
+          incoming().wins is number && incoming().wins >= 0 && incoming().wins <= 100000 &&
+          incoming().losses is number && incoming().losses >= 0 && incoming().losses <= 100000 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['exp', 'level', 'wins', 'losses', 'updatedAt'])
+        ) ||
         // 1. Join guild (open, or invited player bypassing invite_only/closed)
         (
           !(request.auth.uid in existing().memberUids) &&
@@ -403,13 +489,48 @@ service cloud.firestore {
           incoming().leaderUid != existing().leaderUid &&
           incoming().diff(existing()).affectedKeys().hasOnly(['leaderUid', 'coLeaderUids', 'updatedAt'])
         ) ||
-        // 5. Guild War or Guild Mission EXP / win-loss record increment
+        // 5a. Guild Mission EXP (members of this guild only, max +500 EXP)
         (
+          (request.auth.uid in existing().memberUids) &&
           incoming().exp is number && incoming().exp >= existing().exp && incoming().exp <= existing().exp + 500 &&
-          incoming().wins is number && incoming().wins >= existing().wins && incoming().wins <= existing().wins + 1 &&
-          incoming().losses is number && incoming().losses >= existing().losses && incoming().losses <= existing().losses + 1 &&
           incoming().level is number && incoming().level >= existing().level && incoming().level <= 99 &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['exp', 'level', 'wins', 'losses', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['exp', 'level', 'updatedAt'])
+        ) ||
+        // 5b. Guild War result (verified finished war, participant member only, exact +120 win / +35 loss, anti-replay via lastWarId)
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['exp', 'level', 'wins', 'losses', 'lastWarId', 'updatedAt']) &&
+          incoming().lastWarId is string &&
+          isValidId(incoming().lastWarId) &&
+          (!('lastWarId' in existing()) || existing().lastWarId != incoming().lastWarId) &&
+          exists(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)) &&
+          get(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)).data.status == 'finished' &&
+          (
+            get(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)).data.guildAId == guildId ||
+            get(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)).data.guildBId == guildId
+          ) &&
+          (
+            (request.auth.uid in existing().memberUids) ||
+            (request.auth.uid in get(/databases/$(database)/documents/guilds/$(
+              get(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)).data.guildAId == guildId
+                ? get(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)).data.guildBId
+                : get(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)).data.guildAId
+            )).data.memberUids)
+          ) &&
+          incoming().level is number && incoming().level >= existing().level && incoming().level <= 99 &&
+          (
+            (
+              get(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)).data.winnerGuildId == guildId &&
+              incoming().exp == existing().exp + 120 &&
+              incoming().wins == existing().wins + 1 &&
+              incoming().losses == existing().losses
+            ) ||
+            (
+              get(/databases/$(database)/documents/guild_wars/$(incoming().lastWarId)).data.winnerGuildId != guildId &&
+              incoming().exp == existing().exp + 35 &&
+              incoming().wins == existing().wins &&
+              incoming().losses == existing().losses + 1
+            )
+          )
         )
       );
 
@@ -526,7 +647,7 @@ service cloud.firestore {
     match /global_config/{configId} {
       allow get: if configId == 'events';
       allow create: if isGM() && configId == 'events' &&
-        incoming().keys().hasOnly(['coinRainEnabled', 'coinRainUntilMs', 'coinRaidMultiplier', 'snowEnabled', 'snowUntilMs', 'soulEnabled', 'soulUntilMs', 'seasonalEvent', 'broadcastBanner', 'lastResetSeasonKey', 'activeBgmId', 'guildMission', 'gmHideClassic', 'gmHideRush', 'gmHideLevel', 'skinPricing', 'shopBundles', 'updatedAt']) &&
+        incoming().keys().hasOnly(['coinRainEnabled', 'coinRainUntilMs', 'coinRaidMultiplier', 'snowEnabled', 'snowUntilMs', 'soulEnabled', 'soulUntilMs', 'seasonalEvent', 'broadcastBanner', 'lastResetSeasonKey', 'activeBgmId', 'guildMission', 'gmHideClassic', 'gmHideRush', 'gmHideLevel', 'skinPricing', 'shopBundles', 'botConfig', 'bioEnabled', 'snowResetEpoch', 'updatedAt']) &&
         incoming().coinRainEnabled is bool &&
         incoming().snowEnabled is bool &&
         (incoming().coinRainUntilMs == null || incoming().coinRainUntilMs is number) &&
@@ -536,11 +657,21 @@ service cloud.firestore {
         (!('activeBgmId' in incoming()) || incoming().activeBgmId == null || (incoming().activeBgmId is string && incoming().activeBgmId.size() <= 40)) &&
         (!('gmHideClassic' in incoming()) || incoming().gmHideClassic is bool) &&
         (!('gmHideRush' in incoming()) || incoming().gmHideRush is bool) &&
-        (!('gmHideLevel' in incoming()) || incoming().gmHideLevel is bool);
+        (!('gmHideLevel' in incoming()) || incoming().gmHideLevel is bool) &&
+        (!('bioEnabled' in incoming()) || incoming().bioEnabled is bool) &&
+        (!('snowResetEpoch' in incoming()) || (incoming().snowResetEpoch is number && incoming().snowResetEpoch >= 0 && incoming().snowResetEpoch <= 100000)) &&
+        (!('botConfig' in incoming()) || incoming().botConfig == null || (
+          incoming().botConfig is map &&
+          incoming().botConfig.keys().hasOnly(['enabled', 'count']) &&
+          incoming().botConfig.enabled is bool &&
+          incoming().botConfig.count is number &&
+          incoming().botConfig.count >= 0 &&
+          incoming().botConfig.count <= 40
+        ));
       allow update: if configId == 'events' && (
         (
           isGM() &&
-          incoming().keys().hasOnly(['coinRainEnabled', 'coinRainUntilMs', 'coinRaidMultiplier', 'snowEnabled', 'snowUntilMs', 'soulEnabled', 'soulUntilMs', 'seasonalEvent', 'broadcastBanner', 'lastResetSeasonKey', 'activeBgmId', 'guildMission', 'gmHideClassic', 'gmHideRush', 'gmHideLevel', 'skinPricing', 'shopBundles', 'updatedAt']) &&
+          incoming().keys().hasOnly(['coinRainEnabled', 'coinRainUntilMs', 'coinRaidMultiplier', 'snowEnabled', 'snowUntilMs', 'soulEnabled', 'soulUntilMs', 'seasonalEvent', 'broadcastBanner', 'lastResetSeasonKey', 'activeBgmId', 'guildMission', 'gmHideClassic', 'gmHideRush', 'gmHideLevel', 'skinPricing', 'shopBundles', 'botConfig', 'bioEnabled', 'snowResetEpoch', 'updatedAt']) &&
           incoming().coinRainEnabled is bool &&
           incoming().snowEnabled is bool &&
           (incoming().coinRainUntilMs == null || incoming().coinRainUntilMs is number) &&
@@ -550,7 +681,17 @@ service cloud.firestore {
           (!('activeBgmId' in incoming()) || incoming().activeBgmId == null || (incoming().activeBgmId is string && incoming().activeBgmId.size() <= 40)) &&
           (!('gmHideClassic' in incoming()) || incoming().gmHideClassic is bool) &&
           (!('gmHideRush' in incoming()) || incoming().gmHideRush is bool) &&
-          (!('gmHideLevel' in incoming()) || incoming().gmHideLevel is bool)
+          (!('gmHideLevel' in incoming()) || incoming().gmHideLevel is bool) &&
+          (!('bioEnabled' in incoming()) || incoming().bioEnabled is bool) &&
+          (!('snowResetEpoch' in incoming()) || (incoming().snowResetEpoch is number && incoming().snowResetEpoch >= 0 && incoming().snowResetEpoch <= 100000)) &&
+          (!('botConfig' in incoming()) || incoming().botConfig == null || (
+            incoming().botConfig is map &&
+            incoming().botConfig.keys().hasOnly(['enabled', 'count']) &&
+            incoming().botConfig.enabled is bool &&
+            incoming().botConfig.count is number &&
+            incoming().botConfig.count >= 0 &&
+            incoming().botConfig.count <= 40
+          ))
         ) ||
         (
           // Co-GM can toggle routine events & lobby broadcast banner, never activeBgmId or lastResetSeasonKey

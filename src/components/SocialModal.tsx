@@ -162,6 +162,7 @@ export const SocialModal: React.FC<SocialModalProps> = ({
               {tab === 'friends' && (
                 <FriendsTab
                   profile={profile}
+                  eventsConfig={eventsConfig}
                   unreadByPair={friendUnreadByPair}
                   onInspectPlayer={onInspectPlayer}
                 />

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Award, Calendar, Settings, Shield, Swords, Timer, Trophy, X } from 'lucide-react';
+import { findBotByUid, isBotUid } from '../game/bots';
 import { formatRaceTime } from '../game/types';
 import { getNinjaSkin } from '../game/skins';
 import { drawNinjaSprite } from '../game/sprites';
@@ -21,6 +22,7 @@ interface PlayerInspectModalProps {
   targetNinjaId?: string | null;
   isSelf?: boolean;
   isFriend?: boolean;
+  bioEnabled?: boolean;
   onBioSaved?: (bio: string) => void;
   onOpenAccountSettings?: () => void;
   onClose: () => void;
@@ -86,6 +88,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
   targetNinjaId,
   isSelf = false,
   isFriend = false,
+  bioEnabled = false,
   onBioSaved,
   onOpenAccountSettings,
   onClose,
@@ -109,6 +112,40 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
 
     const run = async () => {
       try {
+        if (isBotUid(targetUid)) {
+          const bot = findBotByUid(targetUid);
+          if (cancelled) return;
+          if (!bot) {
+            setError('Profil pemain tidak ditemukan.');
+          } else {
+            setData({
+              uid: bot.uid,
+              username: bot.username,
+              bio: '',
+              createdAtMs: bot.joinedAtMs,
+              trophies: bot.trophies,
+              accountExp: bot.accountExp,
+              accountLevel: bot.level,
+              isGameMaster: false,
+              specialTitle: null,
+              equippedSkin: bot.skin,
+              equippedNickStyle: null,
+              guildId: bot.guildId,
+              guildName: bot.guildName,
+              classicBestScore: bot.classicScore,
+              classicBestHeight: bot.classicHeight,
+              classicBestCombo: bot.classicBestCombo,
+              rushBestTimeMs: bot.rushTimeMs,
+              topBestRank: null,
+              top10Count: 0,
+              lastSeasonLabel: null,
+              lastSeenAtMs: bot.lastSeenAtMs,
+              isOnline: bot.isOnline,
+            });
+            setBioDraft('');
+          }
+          return;
+        }
         const res = targetUid
           ? await fetchPlayerInspectByUid(targetUid)
           : await fetchPlayerInspectByNinjaId(targetNinjaId || '');
@@ -284,79 +321,87 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                 </div>
               </div>
 
-              {/* Bio Card + Account Created Date */}
+              {/* Account Created Date (Bio Shinobi controlled by GM bioEnabled toggle; GM Utama always ON) */}
               <div className="rounded-xl border border-white/15 bg-[#221238]/85 p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#d4a359]">
-                    Bio Shinobi
-                  </span>
-                  {isSelf && !editingBio && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBioDraft(data.bio || '');
-                        setBioNotice(null);
-                        setEditingBio(true);
-                      }}
-                      className="cursor-pointer rounded border border-[#ffd43b]/40 bg-[#2f2045] px-2 py-0.5 text-[9px] font-bold text-[#ffd43b]"
-                    >
-                      Ubah Bio
-                    </button>
-                  )}
-                </div>
-
-                {editingBio ? (
-                  <div className="space-y-1.5">
-                    <textarea
-                      rows={3}
-                      maxLength={140}
-                      value={bioDraft}
-                      onChange={(e) => setBioDraft(e.target.value)}
-                      placeholder="Tulis bio singkatmu (maks 140 karakter)..."
-                      className="w-full resize-none rounded-lg border border-[#d4a359] bg-[#120920] px-2.5 py-2 text-xs text-white placeholder:text-white/40 focus:border-[#ffd43b] focus:outline-none"
-                    />
+                {(data.isGameMaster || bioEnabled) && (
+                  <>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[9px] text-[#b8a5cc]">{bioDraft.length}/140</span>
-                      <div className="flex gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#d4a359]">
+                        Bio Shinobi
+                      </span>
+                      {isSelf && !editingBio && (
                         <button
                           type="button"
-                          onClick={() => setEditingBio(false)}
-                          className="cursor-pointer rounded bg-white/10 px-2.5 py-1 text-[10px] font-bold text-[#cbb6e2]"
+                          onClick={() => {
+                            setBioDraft(data.bio || '');
+                            setBioNotice(null);
+                            setEditingBio(true);
+                          }}
+                          className="cursor-pointer rounded border border-[#ffd43b]/40 bg-[#2f2045] px-2 py-0.5 text-[9px] font-bold text-[#ffd43b]"
                         >
-                          Batal
+                          Ubah Bio
                         </button>
-                        <button
-                          type="button"
-                          disabled={savingBio}
-                          onClick={() => void handleSaveBio()}
-                          className="cursor-pointer rounded bg-emerald-600 px-3 py-1 text-[10px] font-bold text-white disabled:opacity-50"
-                        >
-                          {savingBio ? 'Menyimpan...' : 'Simpan'}
-                        </button>
-                      </div>
+                      )}
                     </div>
-                  </div>
-                ) : (
-                  <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[#f1e9fa]">
-                    {data.bio?.trim()
-                      ? data.bio
-                      : isSelf
-                        ? 'Belum ada bio. Klik "Ubah Bio" untuk menambahkan!'
-                        : 'Belum menambahkan bio.'}
-                  </p>
+
+                    {editingBio ? (
+                      <div className="space-y-1.5">
+                        <textarea
+                          rows={3}
+                          maxLength={140}
+                          value={bioDraft}
+                          onChange={(e) => setBioDraft(e.target.value)}
+                          placeholder="Tulis bio singkatmu (maks 140 karakter)..."
+                          className="w-full resize-none rounded-lg border border-[#d4a359] bg-[#120920] px-2.5 py-2 text-xs text-white placeholder:text-white/40 focus:border-[#ffd43b] focus:outline-none"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[9px] text-[#b8a5cc]">{bioDraft.length}/140</span>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingBio(false)}
+                              className="cursor-pointer rounded bg-white/10 px-2.5 py-1 text-[10px] font-bold text-[#cbb6e2]"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingBio}
+                              onClick={() => void handleSaveBio()}
+                              className="cursor-pointer rounded bg-emerald-600 px-3 py-1 text-[10px] font-bold text-white disabled:opacity-50"
+                            >
+                              {savingBio ? 'Menyimpan...' : 'Simpan'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[#f1e9fa]">
+                        {data.bio?.trim()
+                          ? data.bio
+                          : isSelf
+                            ? 'Belum ada bio. Klik "Ubah Bio" untuk menambahkan!'
+                            : 'Belum menambahkan bio.'}
+                      </p>
+                    )}
+
+                    {bioNotice && (
+                      <p
+                        className={`text-[10px] font-semibold ${
+                          bioNotice.type === 'ok' ? 'text-emerald-300' : 'text-red-300'
+                        }`}
+                      >
+                        {bioNotice.text}
+                      </p>
+                    )}
+                  </>
                 )}
 
-                {bioNotice && (
-                  <p
-                    className={`text-[10px] font-semibold ${
-                      bioNotice.type === 'ok' ? 'text-emerald-300' : 'text-red-300'
-                    }`}
-                  >
-                    {bioNotice.text}
-                  </p>
-                )}
-
-                <div className="flex items-center gap-1.5 border-t border-white/10 pt-2 text-[10px] text-[#cbb6e2]">
+                <div
+                  className={`flex items-center gap-1.5 text-[10px] text-[#cbb6e2] ${
+                    data.isGameMaster || bioEnabled ? 'border-t border-white/10 pt-2' : ''
+                  }`}
+                >
                   <Calendar className="h-3.5 w-3.5 text-[#ffd43b]" />
                   <span>Bergabung:</span>
                   <strong className="text-[#fff9db]">{formatJoinDate(data.createdAtMs)}</strong>

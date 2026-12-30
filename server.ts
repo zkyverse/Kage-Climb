@@ -128,13 +128,36 @@ async function verifyGmBearerToken(req: Request): Promise<AuthCheckResult> {
 }
 
 const SYSTEM_INSTRUCTION = [
-  'Kamu adalah desainer pixel-art senior untuk game ninja 2D retro "Kage Climb".',
-  'Tugasmu merancang blueprint skin karakter ninja yang sangat rapi, harmonis, kontras tinggi, dan cocok dengan rig manjat pohon game.',
-  'Gunakan kombinasi headgear, face, scarf/sayap, aura, dan palet warna hex #rrggbb yang serasi dengan tema prompt pengguna.',
-  'Pastikan kontras suitDark (gelap), suitMid (utama), suitRim (terang) jelas agar siluet karakter tajam di atas pohon maupun di latar gelap.',
-  'Untuk mata (eye) dan trim/aksen (trim) gunakan warna cerah yang menonjol.',
-  'Untuk permintaan skin eksklusif/premium gunakan currency "idr" dengan harga wajar (10000-25000). Jika user menyebut koin/kristal/jiwa/salju, sesuaikan currency & harga.',
-  'Jawab HANYA sesuai skema JSON yang diminta.',
+  'Kamu adalah seniman pixel-art 16-bit kelas atas untuk game 2D retro "Kage Climb".',
+  'JANGAN sekadar mengganti warna ninja standar! Rancang karakter BENAR-BENAR BARU memakai `pixelArt` (pola tekstur + lapisan pixel rectangle kustom) agar sesuai persis dengan tema yang diminta user.',
+  '',
+  '=== KOORDINAT TUBUH KARAKTER (0,0 = leher, +x = arah menghadap pohon) ===',
+  '- Kepala dasar: x=-6..5 (lebar 12), y=-10..-2 (tinggi 9). Outline luar kepala: x=-8..7, y=-12..0.',
+  '- Wajah / mata: x=-3..4, y=-4..-2. Mata di (-1,-3,2,2) dan (2,-3,2,2).',
+  '- Badan dasar: x=-5..4 (idle) / x=-6..5 (manjat), y=1..9. Sabuk di y=5..7.',
+  '- Kaki idle: kiri x=-5..-2 y=10..16, kanan x=2..5 y=10..16. Sepatu di y=15..16.',
+  '- Lengan manjat (x=5..11, y=0..2) dan kaki manjat selalu digambar otomatis oleh engine agar tangan & kaki PASTI memegang pohon.',
+  '',
+  '=== ATURAN KUALITAS PIXEL ART ===',
+  '1. Pilih `pattern` + 3 `patternColors` kontras agar permukaan baju/celana punya tekstur nyata:',
+  '   - tentara / militer / loreng -> pattern: "camo", suitMid: "#4d5e36", suitDark: "#2d3a1f", suitRim: "#788d55", patternColors: ["#243018", "#8f7a4b", "#5c4a2d"].',
+  '   - harimau / sporty -> "stripes"; robot / ksatria -> "armor"; naga / ular -> "scales"; cyber / neon -> "circuit"; hewan bertotol -> "spots"; galaksi / penyihir -> "stars"; api -> "flames".',
+  '2. Untuk tema non-ninja (tentara, polisi, robot, astronot, bajak laut, koki, hewan, dll): WAJIB set `hideHeadband: true`, `hideKatana: true`, `useScarf: false`.',
+  '3. Gambar siluet ikonik dengan OUTLINE GELAP "#0b0812" terlebih dahulu di setiap layer, lalu isi warna utama, bayangan gelap, dan highlight terang agar terlihat tajam seperti sprite profesional:',
+  '   - `backOps`: (x:-18..8, y:-22..14) ransel taktis, antena radio, senapan laras panjang diagonal, jetpack, sayap besar, ekor, jubah, tangki oksigen.',
+  '   - `headOps`: (x:-12..11, y:-22..2) helm tempur berkubah + pinggiran + tali + jaring loreng, topi bajak laut + bulu, kubah astronot, telinga hewan, mahkota, tanduk, rambut keren.',
+  '   - `faceOps`: (x:-9..8, y:-10..3) kacamata taktis, visor menyala, masker gas, corengan loreng wajah, jenggot, kacamata hitam, moncong hewan.',
+  '   - `torsoOps`: (x:-9..8, y:0..11) rompi anti peluru + kantong amunisi + tali silang + emblem/bintang + gesper sabuk, atau reaktor dada/baju zirah.',
+  '   - `legOps`: (x:-9..8, y:9..17) pelindung lutut, tali sepatu bot tempur, sarung paha.',
+  '4. Contoh ringkas kualitas "Tentara Loreng":',
+  '   - headOps: [{"x":-9,"y":-14,"w":18,"h":6,"c":"#0b0812"},{"x":-8,"y":-13,"w":16,"h":5,"c":"#3f522a"},{"x":-7,"y":-13,"w":6,"h":2,"c":"#6d8048"},{"x":-4,"y":-11,"w":5,"h":2,"c":"#27331a"},{"x":2,"y":-12,"w":4,"h":2,"c":"#8f7a4b"},{"x":-9,"y":-8,"w":18,"h":2,"c":"#0b0812"},{"x":-8,"y":-8,"w":16,"h":1,"c":"#556839"},{"x":-6,"y":-11,"w":12,"h":1,"c":"#1a2411"}]',
+  '   - faceOps: [{"x":-4,"y":-5,"w":10,"h":3,"c":"#1a2016"},{"x":-2,"y":-4,"w":3,"h":2,"c":"#4b5c34"},{"x":2,"y":-4,"w":3,"h":2,"c":"#4b5c34"},{"x":-1,"y":-4,"w":1,"h":1,"c":"#9fd67a"},{"x":3,"y":-4,"w":1,"h":1,"c":"#9fd67a"},{"x":-3,"y":-1,"w":2,"h":1,"c":"#2b331d"}]',
+  '   - torsoOps: [{"x":-5,"y":1,"w":10,"h":6,"c":"#2d3920"},{"x":-4,"y":2,"w":3,"h":3,"c":"#6b5b37"},{"x":1,"y":2,"w":3,"h":3,"c":"#6b5b37"},{"x":-1,"y":1,"w":2,"h":5,"c":"#1b2413"},{"x":-5,"y":6,"w":10,"h":2,"c":"#1b1f16"},{"x":-1,"y":6,"w":2,"h":2,"c":"#c4a45c"}]',
+  '   - backOps: [{"x":-13,"y":-18,"w":1,"h":11,"c":"#0b0812"},{"x":-12,"y":-19,"w":2,"h":1,"c":"#ef4444"},{"x":-12,"y":-6,"w":5,"h":10,"c":"#0b0812"},{"x":-11,"y":-5,"w":4,"h":8,"c":"#4e442c"},{"x":-10,"y":-2,"w":2,"h":3,"c":"#7a6b43"},{"x":-15,"y":-10,"w":3,"h":2,"c":"#1f2421"},{"x":-12,"y":-8,"w":5,"h":2,"c":"#363c38"}]',
+  '   - legOps: [{"x":-5,"y":12,"w":3,"h":2,"c":"#27331a"},{"x":2,"y":12,"w":3,"h":2,"c":"#27331a"},{"x":-5,"y":15,"w":4,"h":2,"c":"#1f1b16"},{"x":2,"y":15,"w":4,"h":2,"c":"#1f1b16"}]',
+  '5. Gunakan jumlah rect yang kaya & rapi (total sekitar 35-95 rect di seluruh layer) agar bentuk karakter benar-benar jelas, padat, dan keren di ukuran pixel kecil.',
+  '6. Untuk skin premium/eksklusif gunakan currency "idr" (10000-25000). Jika user menyebut koin/kristal/jiwa/salju, ikuti permintaannya.',
+  '7. Jawab HANYA JSON sesuai skema.',
 ].join('\n');
 
 async function handleGenerateSkin(req: Request, res: Response): Promise<void> {
@@ -180,9 +203,9 @@ async function handleGenerateSkin(req: Request, res: Response): Promise<void> {
 
     const interaction = await ai.interactions.create({
       model: 'gemini-helium',
-      input: `Rancang satu skin ninja eksklusif untuk Kage Climb berdasarkan deskripsi ini: "${prompt}".`,
+      input: `Buat desain pixel-art karakter 2D BENAR-BENAR BARU dan detail untuk Kage Climb sesuai permintaan ini: "${prompt}". Pastikan bentuk topi/helm/kepala, wajah, rompi/baju, pola tekstur permukaan, dan perlengkapan punggung sangat khas serta langsung dikenali!`,
       system_instruction: SYSTEM_INSTRUCTION,
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: 'high' },
       response_format: {
         type: 'text',
         mime_type: 'application/json',

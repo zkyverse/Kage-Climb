@@ -39,6 +39,7 @@ export interface PlayerProfile {
   coins: number;
   crystals: number;
   snowflakes: number;
+  snowEpoch?: number;
   eventTokens: number;
   souls: number;
   ownedSkins: string[];
@@ -205,6 +206,9 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
     const snowflakes = Number.isFinite(Number(existingPublic.snowflakes))
       ? Math.max(0, Math.floor(Number(existingPublic.snowflakes)))
       : 0;
+    const snowEpoch = Number.isFinite(Number(existingPublic.snowEpoch))
+      ? Math.max(0, Math.floor(Number(existingPublic.snowEpoch)))
+      : 0;
     const eventTokens = Number.isFinite(Number(existingPublic.eventTokens))
       ? Math.max(0, Math.floor(Number(existingPublic.eventTokens)))
       : 0;
@@ -265,6 +269,7 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
       coins,
       crystals,
       snowflakes,
+      snowEpoch,
       eventTokens,
       souls,
       ownedSkins,
@@ -331,6 +336,7 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
           coins: Number(d.coins || 0),
           crystals: Number(d.crystals || 0),
           snowflakes: Number(d.snowflakes || 0),
+          snowEpoch: Number(d.snowEpoch || 0),
           eventTokens: Number(d.eventTokens || 0),
           souls: Number(d.souls || 0),
           ownedSkins: Array.isArray(d.ownedSkins) ? (d.ownedSkins as string[]) : ['default'],
@@ -362,6 +368,7 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
     coins: 0,
     crystals: 0,
     snowflakes: 0,
+    snowEpoch: 0,
     eventTokens: 0,
     souls: 0,
     ownedSkins: ['default'],
@@ -490,6 +497,7 @@ export async function registerWithNinjaId(
       coins: 0,
       crystals: 0,
       snowflakes: 0,
+      snowEpoch: 0,
       eventTokens: 0,
       souls: 0,
       ownedSkins: ['default'],
@@ -799,6 +807,24 @@ export async function addAccountExp(
       leveledUp: false,
       saved: false,
     };
+  }
+}
+
+export async function resetPlayerSnowflakesForEpoch(
+  uid: string,
+  targetEpoch: number
+): Promise<boolean> {
+  const safeEpoch = Math.max(0, Math.min(100000, Math.floor(targetEpoch)));
+  try {
+    await updateDoc(doc(db, 'users', uid, 'public', 'profile'), {
+      snowflakes: 0,
+      snowEpoch: safeEpoch,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (err) {
+    console.warn('Gagal mereset keping salju untuk epoch baru:', err);
+    return false;
   }
 }
 

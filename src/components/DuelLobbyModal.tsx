@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { BotConfig, pickDuelBot, rollDuelBotWait } from '../game/bots';
 import { DUEL_SUMMIT_TARGET } from '../game/types';
 import { PlayerProfile } from '../services/authService';
 import {
@@ -12,6 +13,7 @@ import {
 
 interface DuelLobbyModalProps {
   profile: PlayerProfile | null;
+  botConfig?: BotConfig | null;
   onRequireLogin: () => void;
   onOpenFriendChat: () => void;
   onEnterDuel: (room: DuelRoomData) => void;
@@ -20,6 +22,7 @@ interface DuelLobbyModalProps {
 
 export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
   profile,
+  botConfig,
   onRequireLogin,
   onOpenFriendChat,
   onEnterDuel,
@@ -34,16 +37,64 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
   // Listen for opponent joining while waiting in a room
   useEffect(() => {
     if (!waitingRoom) return;
+    let entered = false;
     const unsub = subscribeDuelRoom(waitingRoom.roomId, (nextRoom) => {
-      if (!nextRoom) return;
+      if (!nextRoom || entered) return;
       if (nextRoom.status === 'countdown' || nextRoom.status === 'playing') {
+        entered = true;
         onEnterDuel(nextRoom);
       } else if (nextRoom.status === 'cancelled') {
         setWaitingRoom(null);
       }
     });
-    return unsub;
-  }, [waitingRoom, onEnterDuel]);
+
+    // Real waiting humans ALWAYS connect immediately above via findOrCreateQuickDuel / subscribeDuelRoom.
+    // If nobody joins yet and GM bots are ON, wait an unpredictable human-feeling duration (5-15s)
+    // with an occasional "no match found" timeout so it feels like a real matchmaking queue!
+    let botTimer: number | null = null;
+    if (waitingRoom.isPublicMatchmaking && botConfig?.enabled && profile) {
+      const waitPlan = rollDuelBotWait();
+      botTimer = window.setTimeout(() => {
+        if (entered) return;
+        entered = true;
+        const roomToCancel = waitingRoom.roomId;
+        void cancelDuelRoom(roomToCancel).catch(() => undefined);
+
+        if (waitPlan.outcome === 'timeout') {
+          setWaitingRoom(null);
+          setErrorMsg('Belum ada lawan ditemukan saat ini. Tutup lalu coba cari lagi!');
+          return;
+        }
+
+        const bot = pickDuelBot(botConfig, profile.trophies || 0);
+        const botRoom: DuelRoomData = {
+          roomId: `BOT_${Date.now().toString(36).toUpperCase()}`,
+          status: 'countdown',
+          isPublicMatchmaking: true,
+          seed: waitingRoom.seed,
+          summitHeight: waitingRoom.summitHeight,
+          hostUid: profile.uid,
+          hostName: profile.username,
+          guestUid: bot.uid,
+          guestName: bot.username,
+          winnerUid: null,
+          startedAtMs: Date.now() + 3400,
+          isBotMatch: true,
+          botMeta: {
+            skin: bot.skin,
+            trophies: bot.trophies,
+            skill: bot.duelSkill,
+          },
+        };
+        onEnterDuel(botRoom);
+      }, waitPlan.delayMs);
+    }
+
+    return () => {
+      unsub();
+      if (botTimer !== null) window.clearTimeout(botTimer);
+    };
+  }, [waitingRoom, botConfig, profile, onEnterDuel]);
 
   const handleQuickMatch = async () => {
     if (!profile) {

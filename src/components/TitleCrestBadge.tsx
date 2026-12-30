@@ -34,6 +34,12 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
   const isSpecial = Boolean(rank.isSpecialTitle);
   const isHigh = gm || isSpecial || rank.id === 'shogun' || rank.id === 'amethyst' || rank.id === 'crimson';
 
+  const isLegend = rank.id === 'amethyst';
+  const isShogun = rank.id === 'shogun';
+  const isMaster = rank.id === 'crimson';
+  const isKilat = rank.id === 'silver';
+  const isJade = rank.id === 'jade';
+
   const shimmerClass = gm
     ? 'level-shimmer'
     : isExec
@@ -42,6 +48,24 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
         ? 'level-jade-sweep'
         : isChairman
           ? 'level-amethyst-sweep'
+          : isLegend
+            ? 'title-sweep-legend'
+            : isShogun
+              ? 'title-sweep-shogun'
+              : isKilat
+                ? 'title-sweep-kilat'
+                : isJade
+                  ? 'title-sweep-jade'
+                  : '';
+
+  const auraClass = gm
+    ? 'level-grand-pulse'
+    : isLegend
+      ? 'title-aura-legend'
+      : isShogun
+        ? 'title-aura-shogun'
+        : isMaster
+          ? 'title-aura-master'
           : '';
 
   const sidePad = gm
@@ -85,15 +109,32 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
 
   return (
     <div
-      className={`relative inline-flex items-center select-none ${outerMargin} ${
-        gm ? 'level-grand-pulse' : ''
-      }`}
-      style={{
-        filter: `drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 ${
-          gm ? '13px' : isExec ? '10px' : isSpecial ? '9px' : isHigh ? '7px' : '4px'
-        } ${rank.glow})`,
-      }}
+      className={`relative inline-flex items-center select-none ${outerMargin} ${auraClass}`}
+      style={
+        auraClass
+          ? undefined
+          : {
+              filter: `drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 ${
+                isExec ? '10px' : isSpecial ? '9px' : isHigh ? '7px' : '4px'
+              } ${rank.glow})`,
+            }
+      }
     >
+      {/* Subtle rising pixel purple flame aura wisps ONLY for Legenda Rembulan */}
+      {isLegend && (
+        <span className="pointer-events-none absolute inset-x-1 -top-1.5 z-0 flex justify-between px-2" aria-hidden="true">
+          <span className="title-flame-wisp h-2 w-1.5 rounded-t-full bg-[#c084fc]/85 shadow-[0_0_5px_#a855f7]" />
+          <span className="title-flame-wisp-d1 h-2.5 w-1.5 rounded-t-full bg-[#d8b4fe]/90 shadow-[0_0_6px_#9333ea]" />
+          <span className="title-flame-wisp-d2 h-1.5 w-1.5 rounded-t-full bg-[#a855f7]/85 shadow-[0_0_5px_#c084fc]" />
+        </span>
+      )}
+      {/* Subtle rising ember sparks for Shogun Puncak */}
+      {isShogun && (
+        <span className="pointer-events-none absolute inset-x-2 -top-1 z-0 flex justify-around" aria-hidden="true">
+          <span className="title-flame-wisp h-1.5 w-1 rounded-t-full bg-[#ffd43b]/75 shadow-[0_0_4px_#f59f00]" />
+          <span className="title-flame-wisp-d2 h-1.5 w-1 rounded-t-full bg-[#ff922b]/75 shadow-[0_0_4px_#fd7e14]" />
+        </span>
+      )}
       {/* ===================== OUTER PROTRUDING SILHOUETTES (NO CLIPPING) ===================== */}
 
       {/* GAME MASTER: Grand imperial multi-layered golden-crimson feathered wings */}
@@ -725,7 +766,13 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
                     ? '0 1px 0 #052a21, 0 0 7px rgba(99,230,190,0.72)'
                     : isSpecial
                       ? `0 1px 0 #0d0814, 0 0 7px ${rank.glow}`
-                      : '0 1px 0 #0d0814',
+                      : isLegend
+                        ? '0 1px 0 #1e0a3c, 0 0 8px rgba(192,132,252,0.9)'
+                        : isShogun
+                          ? '0 1px 0 #361306, 0 0 6px rgba(255,192,66,0.75)'
+                          : isMaster
+                            ? '0 1px 0 #2e0a12, 0 0 5px rgba(255,107,107,0.65)'
+                            : '0 1px 0 #0d0814',
             }}
           >
             {rank.label.toUpperCase()}

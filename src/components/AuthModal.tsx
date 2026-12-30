@@ -10,6 +10,7 @@ import {
   sendPasswordReset,
 } from '../services/authService';
 import { HelpCircle } from 'lucide-react';
+import { isTelegramMiniApp } from '../game/telegram';
 import { SupportModal } from './SupportModal';
 import { TitleCrestBadge } from './TitleCrestBadge';
 
@@ -247,24 +248,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         ) : (
           <>
-            {/* Google Gmail login */}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleGoogle}
-              className="pixel-btn flex w-full cursor-pointer items-center justify-center gap-2.5 bg-[#fff9e6] py-3 text-sm font-bold text-[#181124]"
-            >
-              <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
-                <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.5 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12Z" />
-              </svg>
-              Masuk dengan Gmail / Google
-            </button>
+            {/* Google Gmail login (hidden inside Telegram WebView where OAuth popups are blocked) */}
+            {isTelegramMiniApp() ? (
+              <div className="border-2 border-[#4dabf7]/50 bg-[#14233b]/80 px-3.5 py-2.5 text-xs leading-relaxed text-[#d0ebff]">
+                <p className="font-bold text-[#ffe066]">Mode Telegram Mini App</p>
+                <p className="mt-1">
+                  Masuk atau daftar memakai <strong>ID Ninja / Email &amp; Kata Sandi</strong> di bawah agar progresmu aman tersinkron.
+                </p>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleGoogle}
+                  className="pixel-btn flex w-full cursor-pointer items-center justify-center gap-2.5 bg-[#fff9e6] py-3 text-sm font-bold text-[#181124]"
+                >
+                  <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+                    <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.5 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12Z" />
+                  </svg>
+                  Masuk dengan Gmail / Google
+                </button>
 
-            <div className="flex items-center gap-2 text-[11px] text-[#a795b8]">
-              <span className="h-px flex-1 bg-[#3b242e]" />
-              <span>atau akun ID & sandi</span>
-              <span className="h-px flex-1 bg-[#3b242e]" />
-            </div>
+                <div className="flex items-center gap-2 text-[11px] text-[#a795b8]">
+                  <span className="h-px flex-1 bg-[#3b242e]" />
+                  <span>atau akun ID & sandi</span>
+                  <span className="h-px flex-1 bg-[#3b242e]" />
+                </div>
+              </>
+            )}
 
             {/* Tab selector */}
             <div className="grid grid-cols-3 gap-1 bg-[#160f24] p-1 border-2 border-[#3b242e]">

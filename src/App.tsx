@@ -15,6 +15,12 @@ import { ActiveWarDuelContext } from './components/social/GuildWarsTab';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TitleTiersModal } from './components/TitleTiersModal';
 import { setActiveBgmTrack } from './game/audio';
+import {
+  getBotClassicEntries,
+  getBotLevelEntries,
+  getBotRushEntries,
+  getBotTrophyEntries,
+} from './game/bots';
 import { EmoteId } from './game/emotes';
 import { KageClimbEngine } from './game/engine';
 import {
@@ -42,6 +48,7 @@ import {
   type LevelLeaderboardEntry,
   type RushLeaderboardEntry,
   type Side,
+  type TrophyLeaderboardEntry,
 } from './game/types';
 import {
   PlayerProfile,
@@ -49,6 +56,7 @@ import {
   ensureUserProfile,
   isExplicitAuthInProgress,
   logoutAccount,
+  resetPlayerSnowflakesForEpoch,
   subscribeAuthState,
   touchLastPlayedAt,
 } from './services/authService';
@@ -443,25 +451,84 @@ export default function App() {
     const filtered = eventsConfig.gmHideClassic
       ? cloudClassic.filter((e) => !e.isGameMaster && e.title !== 'Game Master')
       : cloudClassic;
-    return rankLeaderboard(filtered, LEADERBOARD_LIMIT);
-  }, [cloudClassic, eventsConfig.gmHideClassic]);
+    const bots = getBotClassicEntries(eventsConfig.botConfig, eventTickNow);
+    return rankLeaderboard(bots.length > 0 ? [...filtered, ...bots] : filtered, 100);
+  }, [cloudClassic, eventsConfig.gmHideClassic, eventsConfig.botConfig, eventTickNow]);
 
   const topRush = useMemo(() => {
     const filtered = eventsConfig.gmHideRush
       ? cloudRush.filter((e) => !e.isGameMaster && e.title !== 'Game Master')
       : cloudRush;
-    return rankRushLeaderboard(filtered, LEADERBOARD_LIMIT);
-  }, [cloudRush, eventsConfig.gmHideRush]);
+    const bots = getBotRushEntries(eventsConfig.botConfig, eventTickNow);
+    return rankRushLeaderboard(bots.length > 0 ? [...filtered, ...bots] : filtered, 100);
+  }, [cloudRush, eventsConfig.gmHideRush, eventsConfig.botConfig, eventTickNow]);
 
   const topLevel = useMemo(() => {
     const filtered = eventsConfig.gmHideLevel
       ? cloudLevel.filter((e) => !e.isGameMaster && e.title !== 'Game Master')
       : cloudLevel;
-    return filtered.slice(0, LEADERBOARD_LIMIT);
-  }, [cloudLevel, eventsConfig.gmHideLevel]);
+    const bots = getBotLevelEntries(eventsConfig.botConfig, eventTickNow);
+    const merged = bots.length > 0 ? [...filtered, ...bots] : filtered;
+    return [...merged]
+      .sort((a, b) => b.level - a.level || b.accountExp - a.accountExp)
+      .slice(0, 100);
+  }, [cloudLevel, eventsConfig.gmHideLevel, eventsConfig.botConfig, eventTickNow]);
+
+  const topTrophies = useMemo(() => {
+    const byUid = new Map<string, TrophyLeaderboardEntry>();
+    const upsertReal = (e: {
+      uid?: string;
+      name: string;
+      trophies?: number;
+      title?: string;
+      specialTitle?: TrophyLeaderboardEntry['specialTitle'];
+      isGameMaster?: boolean;
+      nickStyle?: string | null;
+      ts: number;
+    }) => {
+      if (!e.uid || e.uid.startsWith('bot_')) return;
+      if (eventsConfig.gmHideLevel && (e.isGameMaster || e.title === 'Game Master')) return;
+      const trophies = Math.max(0, Math.floor(Number(e.trophies ?? 0)));
+      const prev = byUid.get(e.uid);
+      if (prev && prev.trophies >= trophies) return;
+      byUid.set(e.uid, {
+        id: `trophy_${e.uid}`,
+        uid: e.uid,
+        name: e.name,
+        trophies,
+        title: e.title,
+        specialTitle: e.specialTitle ?? null,
+        isGameMaster: Boolean(e.isGameMaster),
+        nickStyle: e.nickStyle ?? null,
+        updatedAt: e.ts,
+      });
+    };
+    for (const e of cloudLevel) upsertReal({ ...e, ts: e.updatedAt });
+    for (const e of cloudClassic) upsertReal({ ...e, ts: e.createdAt });
+    for (const e of cloudRush) upsertReal({ ...e, ts: e.createdAt });
+    if (profile?.uid && !(eventsConfig.gmHideLevel && profile.isGameMaster)) {
+      const rank = getTitleRank(profile.trophies, profile.isGameMaster, profile.specialTitle ?? null);
+      byUid.set(profile.uid, {
+        id: `trophy_${profile.uid}`,
+        uid: profile.uid,
+        name: profile.username,
+        trophies: Math.max(0, Math.floor(Number(profile.trophies || 0))),
+        title: rank.label,
+        specialTitle: profile.specialTitle ?? null,
+        isGameMaster: Boolean(profile.isGameMaster),
+        nickStyle: profile.equippedNickStyle ?? null,
+        updatedAt: Date.now(),
+      });
+    }
+    const real = Array.from(byUid.values());
+    const bots = getBotTrophyEntries(eventsConfig.botConfig, eventTickNow);
+    return [...real, ...bots]
+      .sort((a, b) => b.trophies - a.trophies || a.updatedAt - b.updatedAt)
+      .slice(0, 100);
+  }, [cloudLevel, cloudClassic, cloudRush, profile, eventsConfig.gmHideLevel, eventsConfig.botConfig, eventTickNow]);
 
   useEffect(() => {
-    engineRef.current?.setLeaderboard(topClassic);
+    engineRef.current?.setLeaderboard(topClassic.slice(0, LEADERBOARD_LIMIT));
   }, [topClassic]);
 
   const effectiveCoinRain = useMemo(
@@ -808,6 +875,32 @@ export default function App() {
     }, 3200);
   }, []);
 
+  const snowResetInFlightRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!profile?.uid) return;
+    const targetEpoch = Math.max(0, Math.floor(Number(eventsConfig.snowResetEpoch ?? 0)) || 0);
+    const currentEpoch = Math.max(0, Math.floor(Number(profile.snowEpoch ?? 0)) || 0);
+    if (targetEpoch <= currentEpoch) return;
+    const key = `${profile.uid}:${targetEpoch}`;
+    if (snowResetInFlightRef.current === key) return;
+    snowResetInFlightRef.current = key;
+    const hadSnow = profile.snowflakes > 0;
+    void resetPlayerSnowflakesForEpoch(profile.uid, targetEpoch).then((ok) => {
+      if (!ok) {
+        if (snowResetInFlightRef.current === key) snowResetInFlightRef.current = null;
+        return;
+      }
+      setProfile((prev) =>
+        prev && prev.uid === profile.uid
+          ? { ...prev, snowflakes: 0, snowEpoch: targetEpoch }
+          : prev
+      );
+      if (hadSnow) {
+        showToast('❄ Event salju baru dimulai! Keping salju direset ke 0.');
+      }
+    });
+  }, [profile?.uid, profile?.snowEpoch, profile?.snowflakes, eventsConfig.snowResetEpoch, showToast]);
+
   const handleClaimTopSeason = useCallback(async () => {
     if (!profile || mySeasonClaims.length === 0) return;
     const claim = mySeasonClaims[0];
@@ -1002,6 +1095,8 @@ export default function App() {
           classicEntries={topClassic}
           rushEntries={topRush}
           levelEntries={topLevel}
+          trophyEntries={topTrophies}
+          currentUid={profile?.uid ?? null}
           highlightId={highlightEntryId}
           onInspectPlayer={(target) => setInspectTarget(target)}
           onClose={() => setShowLeaderboard(false)}
@@ -1012,6 +1107,7 @@ export default function App() {
       {!inDuel && showDuelLobby && (
         <DuelLobbyModal
           profile={profile}
+          botConfig={eventsConfig.botConfig}
           onRequireLogin={() => {
             setShowAuthModal(true);
           }}
@@ -1122,6 +1218,7 @@ export default function App() {
             inspectTarget.isSelf || (inspectTarget.uid && inspectTarget.uid === profile?.uid)
           )}
           isFriend={Boolean(inspectTarget.uid && friendUids.includes(inspectTarget.uid))}
+          bioEnabled={Boolean(eventsConfig.bioEnabled)}
           onBioSaved={(bio) => handleProfilePatched({ bio })}
           onOpenAccountSettings={() => {
             setInspectTarget(null);

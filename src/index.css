@@ -238,6 +238,132 @@ body,
   animation-play-state: paused;
 }
 
+/* --- Subtle Trophy Rank Title Auras (distinct from Special/GM Crests) --- */
+@keyframes legendPurpleFlame {
+  0%, 100% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 6px rgba(168, 85, 247, 0.65));
+  }
+  50% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 12px rgba(192, 132, 252, 0.92)) drop-shadow(0 -3px 6px rgba(147, 51, 234, 0.65));
+  }
+}
+
+@keyframes flameWispRise {
+  0% {
+    opacity: 0;
+    transform: translateY(2px) scale(0.7);
+  }
+  35% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-9px) scale(0.45);
+  }
+}
+
+@keyframes shogunEmberPulse {
+  0%, 100% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 5px rgba(245, 159, 0, 0.45));
+  }
+  50% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 10px rgba(255, 146, 43, 0.78));
+  }
+}
+
+@keyframes masterCrimsonPulse {
+  0%, 100% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 4px rgba(224, 49, 49, 0.35));
+  }
+  50% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 8px rgba(255, 107, 107, 0.65));
+  }
+}
+
+.title-aura-legend {
+  animation: legendPurpleFlame 2.2s ease-in-out infinite;
+}
+
+.title-aura-shogun {
+  animation: shogunEmberPulse 2.8s ease-in-out infinite;
+}
+
+.title-aura-master {
+  animation: masterCrimsonPulse 3.2s ease-in-out infinite;
+}
+
+.title-flame-wisp {
+  animation: flameWispRise 1.5s ease-out infinite;
+}
+
+.title-flame-wisp-d1 {
+  animation: flameWispRise 1.7s ease-out 0.45s infinite;
+}
+
+.title-flame-wisp-d2 {
+  animation: flameWispRise 1.4s ease-out 0.9s infinite;
+}
+
+.title-sweep-kilat::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 36%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(165, 243, 252, 0.24) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 4.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.title-sweep-jade::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 32%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(158, 240, 179, 0.18) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 5.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.title-sweep-shogun::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 224, 102, 0.24) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 4.0s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.title-sweep-legend::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    rgba(192, 132, 252, 0) 0%,
+    rgba(233, 213, 255, 0.3) 50%,
+    rgba(192, 132, 252, 0) 100%
+  );
+  animation: levelShimmerSweep 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pixel-btn {
     transition: none;
@@ -251,6 +377,16 @@ body,
   .level-sapphire-flow::after,
   .level-amethyst-pulse,
   .level-amethyst-sweep::after,
+  .title-aura-legend,
+  .title-aura-shogun,
+  .title-aura-master,
+  .title-flame-wisp,
+  .title-flame-wisp-d1,
+  .title-flame-wisp-d2,
+  .title-sweep-kilat::after,
+  .title-sweep-jade::after,
+  .title-sweep-shogun::after,
+  .title-sweep-legend::after,
   .banner-marquee-track {
     animation: none;
   }

@@ -5,8 +5,9 @@ import {
   compressNewsPhotoFile,
   formatRemainingDuration,
   getEffectiveCoinRainState,
+  getEffectiveSeasonalEvent,
   getNextFridayCoinRainText,
-  isSnowEventActive,
+  SEASONAL_THEME_META,
   isSoulEventActive,
 } from '../game/events';
 import { SPECIAL_TITLE_IDS, SPECIAL_TITLE_RANKS, SpecialTitleId } from '../game/ranks';
@@ -88,7 +89,7 @@ export const EventModal: React.FC<EventModalProps> = ({
 
   const effectiveConfig = eventsConfig || DEFAULT_GLOBAL_EVENTS;
   const coinRain = getEffectiveCoinRainState(effectiveConfig, nowMs);
-  const snowActive = isSnowEventActive(effectiveConfig, nowMs);
+  const seasonalActive = getEffectiveSeasonalEvent(effectiveConfig, nowMs);
   const soulActive = isSoulEventActive(effectiveConfig, nowMs);
   const gmCoinActive =
     effectiveConfig.coinRainEnabled &&
@@ -116,29 +117,6 @@ export const EventModal: React.FC<EventModalProps> = ({
       );
     } catch (err) {
       showNotice('err', err instanceof Error ? err.message : 'Gagal mengubah event.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSetSnowEvent = async (enabled: boolean, durationMs: number | null) => {
-    if (!isGM) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      await updateGlobalEvents({
-        ...effectiveConfig,
-        snowEnabled: enabled,
-        snowUntilMs: enabled && durationMs !== null ? Date.now() + durationMs : null,
-      });
-      showNotice(
-        'ok',
-        enabled
-          ? `Event & Tema Salju diaktifkan${durationMs ? ` (${formatRemainingDuration(durationMs)})` : ' (Manual)'}!`
-          : 'Event & Tema Salju dimatikan.'
-      );
-    } catch (err) {
-      showNotice('err', err instanceof Error ? err.message : 'Gagal mengubah tema salju.');
     } finally {
       setBusy(false);
     }
@@ -420,74 +398,37 @@ export const EventModal: React.FC<EventModalProps> = ({
                 )}
               </div>
 
-              {/* Snow Event & Theme Card */}
-              <div
-                className={`border-2 p-3 ${
-                  snowActive
-                    ? 'border-[#74c0fc] bg-[#10263b]'
-                    : 'border-[#402d5c] bg-[#1e1430]'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="font-pixel text-[10px] sm:text-[11px] text-[#74c0fc]">
-                      ❄ EVENT & TEMA SALJU
-                    </h3>
-                    <p className="mt-1 text-xs font-semibold text-[#f8efd4]">
-                      {snowActive
-                        ? 'Salju sudah turun! Saatnya kumpulkan keping es ❄ untuk skin Santa Rusa 2026!'
-                        : 'Event musiman spesial! Saat salju turun, kumpulkan keping es ❄ untuk membuka skin Santa Rusa 2026.'}
-                    </p>
-                    <p className="mt-1 text-[11px] font-bold text-[#a5d8ff]">
-                      {snowActive
-                        ? effectiveConfig.snowUntilMs
-                          ? `Sisa waktu: ${formatRemainingDuration(effectiveConfig.snowUntilMs - nowMs)}`
-                          : 'Aktif manual oleh Game Master'
-                        : 'Menunggu diaktifkan oleh Game Master'}
-                    </p>
-                  </div>
-                  <span
-                    className={`font-pixel shrink-0 px-2 py-1 text-[8px] border border-[#0d0814] ${
-                      snowActive
-                        ? 'bg-[#74c0fc] text-[#0c2238]'
-                        : 'bg-[#2a213d] text-[#b8a5cc]'
-                    }`}
-                  >
-                    {snowActive ? 'AKTIF' : 'OFF'}
-                  </span>
-                </div>
-
-                {isGM && (
-                  <div className="mt-3 border-t border-[#2d4e6e] pt-2.5">
-                    <p className="font-pixel mb-1.5 text-[8px] text-[#a5d8ff]">
-                      KONTROL GM (TEMA SALJU):
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {DURATION_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleSetSnowEvent(true, opt.ms)}
-                          className="pixel-btn font-pixel cursor-pointer bg-[#1971c2] px-2 py-1.5 text-[8px] text-[#fff9e6]"
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                      {snowActive && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleSetSnowEvent(false, null)}
-                          className="pixel-btn font-pixel cursor-pointer bg-[#c92a2a] px-2 py-1.5 text-[8px] text-[#fff9e6]"
-                        >
-                          MATIKAN
-                        </button>
-                      )}
+              {/* Active Seasonal Event Info (controlled solely via Panel GM -> Event Musiman) */}
+              {seasonalActive.active && (
+                <div
+                  className="border-2 bg-[#16232e] p-3"
+                  style={{ borderColor: SEASONAL_THEME_META[seasonalActive.theme].accent }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3
+                        className="font-pixel text-[10px] sm:text-[11px]"
+                        style={{ color: SEASONAL_THEME_META[seasonalActive.theme].accent }}
+                      >
+                        {SEASONAL_THEME_META[seasonalActive.theme].icon}{' '}
+                        {seasonalActive.title.toUpperCase()}
+                      </h3>
+                      <p className="mt-1 text-xs font-semibold text-[#f8efd4]">
+                        Event musiman sedang berlangsung! Kumpulkan token{' '}
+                        <strong>{seasonalActive.tokenName}</strong> saat memanjat!
+                      </p>
+                      <p className="mt-1 text-[11px] font-bold text-[#e5dbff]">
+                        {seasonalActive.untilMs
+                          ? `Sisa waktu: ${formatRemainingDuration(seasonalActive.untilMs - nowMs)}`
+                          : 'Aktif oleh Game Master'}
+                      </p>
                     </div>
+                    <span className="font-pixel shrink-0 border border-[#0d0814] bg-emerald-400 px-2 py-1 text-[8px] text-[#0b231b]">
+                      AKTIF
+                    </span>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               {/* Soul Event Card */}
               <div

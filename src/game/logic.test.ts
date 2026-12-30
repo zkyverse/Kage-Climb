@@ -82,10 +82,34 @@ import {
   SKIN_AURA_IDS,
   SKIN_FACE_IDS,
   SKIN_HEADGEAR_IDS,
+  SKIN_PATTERN_IDS,
   SKIN_SCARF_IDS,
+  sanitizeCustomPixelArt,
   sanitizeGeneratedSkinBlueprint,
   sanitizeHexColor,
 } from './skinBlueprint';
+import {
+  BOT_ROSTER,
+  buildDynamicBotRoster,
+  createBotDuelState,
+  getBotClassicEntries,
+  getBotGuilds,
+  getBotLevelEntries,
+  getBotOnlineCount,
+  getBotRushEntries,
+  getBotTrophyEntries,
+  getDuelSkillForTrophies,
+  isBotGuildId,
+  isBotUid,
+  pickDuelBot,
+  rollDuelBotWait,
+  stepBotDuel,
+} from './bots';
+import {
+  GUILD_EMBLEM_COLORS,
+  GUILD_EMBLEM_ICONS,
+  buildGuildEmblemDataUrl,
+} from './guildEmblems';
 
 function seededRng(seed: number): () => number {
   return createSeededRng(seed);
@@ -1315,6 +1339,272 @@ test('AI skin blueprint sanitizer enforces allowlists, hex colors, safe prices, 
   assert.equal(dirty.active, false);
   assert.equal(sanitizeHexColor('#AABBCC', '#000000'), '#aabbcc');
   assert.equal(sanitizeHexColor('bad', '#123456'), '#123456');
+
+  // Bespoke AI pixel-art camo soldier preserved with flags and pattern colors
+  const soldier = sanitizeGeneratedSkinBlueprint(
+    {
+      name: 'Tentara Loreng',
+      description: 'Prajurit loreng lengkap dengan helm tempur dan ransel radio.',
+      rarity: 'epic',
+      currency: 'idr',
+      price: 15000,
+      yearBadge: '2026',
+      palette: {
+        suitDark: '#2d3a1f',
+        suitMid: '#4d5e36',
+        suitRim: '#788d55',
+        skin: '#e0b088',
+        eye: '#9fd67a',
+        band: '#3f522a',
+        bandLight: '#6d8048',
+        belt: '#1b1f16',
+        steel: '#363c38',
+        trim: '#c4a45c',
+        boots: '#1f1b16',
+        scarfA: '#4d5e36',
+        scarfB: '#2d3a1f',
+      },
+      pixelArt: {
+        pattern: 'camo',
+        patternColors: ['#243018', '#8f7a4b', '#5c4a2d'],
+        hideHeadband: true,
+        hideKatana: true,
+        useScarf: false,
+        aura: 'none',
+        backOps: [{ x: -12, y: -6, w: 5, h: 10, c: '#4e442c' }],
+        headOps: [{ x: -9, y: -14, w: 18, h: 6, c: '#3f522a' }],
+        faceOps: [{ x: -4, y: -5, w: 10, h: 3, c: '#1a2016' }],
+        torsoOps: [{ x: -5, y: 1, w: 10, h: 6, c: '#2d3920' }],
+        legOps: [{ x: -5, y: 12, w: 3, h: 2, c: '#27331a' }],
+      },
+    },
+    2026
+  );
+  assert.ok(soldier.pixelArt);
+  assert.equal(soldier.pixelArt.pattern, 'camo');
+  assert.equal(soldier.pixelArt.hideHeadband, true);
+  assert.equal(soldier.pixelArt.hideKatana, true);
+  assert.equal(soldier.pixelArt.useScarf, false);
+  assert.equal(soldier.pixelArt.headOps.length, 1);
+  assert.ok((SKIN_PATTERN_IDS as readonly string[]).includes(soldier.pixelArt.pattern));
+
+  // Out-of-bounds rects and invalid colors clamped safely
+  const clamped = sanitizeCustomPixelArt({
+    pattern: 'not_a_pattern',
+    patternColors: ['bad', '#ABCDEF', 'nope'],
+    hideHeadband: 1,
+    hideKatana: 1,
+    useScarf: 'yes',
+    aura: 'invalid',
+    headOps: [
+      { x: -999, y: 999, w: 999, h: -5, c: 'url(evil)' },
+    ],
+  });
+  assert.ok(clamped);
+  assert.equal(clamped.pattern, 'none');
+  assert.equal(clamped.patternColors[1], '#abcdef');
+  assert.equal(clamped.useScarf, false);
+  assert.equal(clamped.headOps[0].x, -12);
+  assert.equal(clamped.headOps[0].y, 2);
+  assert.equal(clamped.headOps[0].w, 22);
+  assert.equal(clamped.headOps[0].h, 1);
+  assert.match(clamped.headOps[0].c, /^#[0-9a-f]{6}$/);
 });
 
+test('dynamic 200+ bot pool has monotonic season scores, Lv.20 range, Trofi, and 14 varied emblem guilds', () => {
+  assert.equal(getBotClassicEntries({ enabled: false, count: 20 }).length, 0);
+  assert.equal(getBotRushEntries({ enabled: false, count: 20 }).length, 0);
+  assert.equal(getBotLevelEntries({ enabled: false, count: 20 }).length, 0);
+  assert.equal(getBotTrophyEntries({ enabled: false, count: 20 }).length, 0);
+  assert.equal(getBotGuilds({ enabled: false, count: 20 }).length, 0);
+  assert.equal(getBotOnlineCount({ enabled: false, count: 20 }), 0);
 
+  // 211 unique realistic gamer nicknames (including all user-requested handles)
+  assert.ok(BOT_ROSTER.length >= 200, `expected >= 200 bots, got ${BOT_ROSTER.length}`);
+  assert.equal(new Set(BOT_ROSTER.map((b) => b.username)).size, BOT_ROSTER.length);
+  const names = new Set(BOT_ROSTER.map((b) => b.username));
+  for (const required of [
+    'F2B_Aryo',
+    'VoidXtream',
+    'scrtpy_21',
+    'NoirALX',
+    'VLT_Morrow',
+    'ARC_Halcyon',
+    'Lazuardi_EX',
+    'Rimba_MK2',
+    'AryoVex',
+    'ColdTrace',
+    'AshVanguard',
+  ]) {
+    assert.ok(names.has(required), `missing expected username: ${required}`);
+  }
+
+  // Keep usernames varied & natural (avoid excessive underscores)
+  const underscoreCount = BOT_ROSTER.filter((b) => b.username.includes('_')).length;
+  assert.ok(underscoreCount <= 12, `too many underscore usernames: ${underscoreCount}/${BOT_ROSTER.length}`);
+
+  // Guild emblem generator works for every icon + color pair
+  for (const icon of GUILD_EMBLEM_ICONS) {
+    for (const color of GUILD_EMBLEM_COLORS) {
+      const url = buildGuildEmblemDataUrl(icon.id, color.id);
+      assert.ok(url.startsWith('data:image/svg+xml;utf8,'), `invalid SVG data URL for ${icon.id}/${color.id}`);
+    }
+  }
+
+  const day10 = Date.UTC(2026, 11, 11, 0, 0, 0);
+  const day24 = Date.UTC(2026, 11, 25, 0, 0, 0);
+  const rosterA = buildDynamicBotRoster(day10);
+  const rosterB = buildDynamicBotRoster(day24);
+
+  // Levels reach realistic range up to Lv.25 with gentle weekly growth
+  const day180 = Date.UTC(2027, 5, 1, 0, 0, 0);
+  const rosterFar = buildDynamicBotRoster(day180);
+  assert.ok(Math.max(...rosterA.map((b) => b.level)) >= 16);
+  assert.ok(Math.max(...rosterB.map((b) => b.level)) <= 25);
+  assert.ok(Math.max(...rosterFar.map((b) => b.level)) >= 20 && Math.max(...rosterFar.map((b) => b.level)) <= 25);
+  assert.ok(rosterB.some((b, i) => b.level > rosterA[i].level || b.trophies !== rosterA[i].trophies));
+
+  // Skin rotation changes over time for at least some players
+  assert.ok(rosterB.some((b, i) => b.skin !== rosterA[i].skin));
+
+  // Leaderboards return top `count` sorted by each board's independent metric
+  const classicTop = getBotClassicEntries({ enabled: true, count: 40 }, day10);
+  const rushTop = getBotRushEntries({ enabled: true, count: 40 }, day10);
+  const trophyTop = getBotTrophyEntries({ enabled: true, count: 40 }, day10);
+  const levelTop = getBotLevelEntries({ enabled: true, count: 40 }, day10);
+  assert.equal(classicTop.length, 40);
+  assert.equal(rushTop.length, 40);
+  assert.equal(trophyTop.length, 40);
+  assert.equal(levelTop.length, 40);
+  assert.ok(classicTop.every((e) => e.score >= 260 && e.score <= 7200 && isBotUid(e.uid)));
+  assert.ok(rushTop.every((e) => e.timeMs >= 14000 && e.timeMs <= 34000));
+  for (let i = 1; i < classicTop.length; i++) {
+    assert.ok(classicTop[i - 1].score >= classicTop[i].score);
+    assert.ok(rushTop[i - 1].timeMs <= rushTop[i].timeMs);
+    assert.ok(trophyTop[i - 1].trophies >= trophyTop[i].trophies);
+  }
+
+  // Strict monotonicity inside the same Friday 15:00 WIB season:
+  // Classic score NEVER drops, Rush time NEVER gets slower!
+  const seasonMidA = Date.UTC(2026, 11, 14, 0, 0, 0); // Monday 07:00 WIB
+  const seasonMidB = Date.UTC(2026, 11, 16, 12, 0, 0); // Wednesday 19:00 WIB (same Friday season)
+  const rMidA = buildDynamicBotRoster(seasonMidA);
+  const rMidB = buildDynamicBotRoster(seasonMidB);
+  for (let i = 0; i < rMidA.length; i++) {
+    assert.ok(
+      rMidB[i].classicScore >= rMidA[i].classicScore,
+      `${rMidA[i].username} classicScore dropped from ${rMidA[i].classicScore} to ${rMidB[i].classicScore}`
+    );
+    assert.ok(
+      rMidB[i].rushTimeMs <= rMidA[i].rushTimeMs,
+      `${rMidA[i].username} rushTimeMs slowed from ${rMidA[i].rushTimeMs} to ${rMidB[i].rushTimeMs}`
+    );
+  }
+  // At least several players actually climb / chase higher scores between midA and midB
+  assert.ok(rMidB.some((b, i) => b.classicScore > rMidA[i].classicScore));
+  assert.ok(rMidB.some((b, i) => b.rushTimeMs < rMidA[i].rushTimeMs));
+
+  // 14 virtual bot guilds with varied member counts (not all identical!), SVG logos & random 5-char tags
+  const guildsA = getBotGuilds({ enabled: true, count: 20 }, day10);
+  const guildsB = getBotGuilds({ enabled: true, count: 20 }, day24);
+  assert.equal(guildsA.length, 14);
+  const memberSizes = new Set(guildsA.map((g) => g.memberCount));
+  assert.ok(memberSizes.size >= 10, `expected varied guild member counts, got ${memberSizes.size} unique sizes`);
+  assert.ok(
+    guildsA.every(
+      (g) =>
+        isBotGuildId(g.guildId) &&
+        g.memberCount >= 6 &&
+        g.memberCount <= 25 &&
+        g.members.length === g.memberCount &&
+        g.logoDataUrl.startsWith('data:image/svg+xml') &&
+        /^[A-Z0-9]{5}$/.test(g.tag)
+    )
+  );
+  assert.ok(guildsB[0].exp > guildsA[0].exp);
+  const guildsFar = getBotGuilds({ enabled: true, count: 20 }, Date.UTC(2027, 5, 1, 0, 0, 0));
+  for (const list of [guildsA, guildsB, guildsFar]) {
+    assert.ok(
+      list.every((g) => {
+        const lvl = getGuildLevelInfo(g.exp).level;
+        return g.exp >= 760 && g.exp <= 3650 && lvl >= 5 && lvl <= 10;
+      }),
+      'expected every bot guild to stay capped in Lv. 5–10'
+    );
+  }
+
+  // Slow cumulative trophy walk: consecutive 3-hour windows never jump wildly (max +/-20 per window)
+  const t0 = Date.UTC(2026, 11, 14, 0, 0, 0);
+  const t1 = t0 + 3 * 60 * 60 * 1000;
+  const r0 = buildDynamicBotRoster(t0);
+  const r1 = buildDynamicBotRoster(t1);
+  for (let i = 0; i < r0.length; i++) {
+    const diff = Math.abs(r1[i].trophies - r0[i].trophies);
+    assert.ok(diff <= 40, `bot ${r0[i].username} jumped ${diff} trophies in 3h!`);
+  }
+  // Realistic mix of online and offline players, empty bios, and join dates starting Dec 23, 2026
+  assert.ok(r0.some((b) => b.isOnline) && r0.some((b) => !b.isOnline));
+  const dec23 = Date.UTC(2026, 11, 23, 0, 0, 0);
+  const dec30 = Date.UTC(2026, 11, 30, 0, 0, 0);
+  const rDec30 = buildDynamicBotRoster(Date.UTC(2026, 11, 30, 8, 0, 0));
+  assert.ok(rDec30.every((b) => b.bio === ''));
+  assert.ok(rDec30.every((b) => b.joinedAtMs >= dec23 && b.joinedAtMs < dec30));
+  assert.ok(new Set(rDec30.map((b) => new Date(b.joinedAtMs).toISOString().slice(0, 10))).size >= 4);
+
+  // Friday 15:00 WIB season reset makes early Friday classic scores fresher than mid-week
+  const earlyFriday = Date.UTC(2026, 11, 18, 9, 0, 0); // 16:00 WIB Friday (1h after reset)
+  const lateThursday = Date.UTC(2026, 11, 17, 12, 0, 0); // 19:00 WIB Thursday (6d after reset)
+  const avgEarly =
+    buildDynamicBotRoster(earlyFriday).reduce((s, b) => s + b.classicScore, 0) / BOT_ROSTER.length;
+  const avgLate =
+    buildDynamicBotRoster(lateThursday).reduce((s, b) => s + b.classicScore, 0) / BOT_ROSTER.length;
+  assert.ok(avgEarly < avgLate, `expected early Friday avg (${avgEarly.toFixed(0)}) < late week avg (${avgLate.toFixed(0)})`);
+
+  const online = getBotOnlineCount({ enabled: true, count: 20 }, day10);
+  assert.ok(online >= 1 && online <= 20);
+});
+
+test('abstract duel matchmaking wait varies and AI skill scales by trophy tier', () => {
+  const rng = seededRng(2026);
+  let sawMatch = false;
+  let sawTimeout = false;
+  const matchDelays = new Set<number>();
+  for (let i = 0; i < 80; i++) {
+    const plan = rollDuelBotWait(rng);
+    if (plan.outcome === 'timeout') {
+      sawTimeout = true;
+      assert.ok(plan.delayMs >= 12000 && plan.delayMs <= 19000);
+    } else {
+      sawMatch = true;
+      matchDelays.add(Math.round(plan.delayMs / 1000));
+      assert.ok(plan.delayMs >= 4500 && plan.delayMs <= 16000);
+    }
+  }
+  assert.ok(sawMatch && sawTimeout, 'expected both match and occasional timeout outcomes');
+  assert.ok(matchDelays.size >= 4, 'expected varied non-constant wait times');
+
+  // Tier-based skill scaling
+  const pemulaSkill = getDuelSkillForTrophies(15, 0.5);
+  const masterSkill = getDuelSkillForTrophies(220, 0.5);
+  const legendaSkill = getDuelSkillForTrophies(640, 0.5);
+  assert.ok(pemulaSkill < masterSkill && masterSkill < legendaSkill);
+
+  const bot = pickDuelBot({ enabled: true, count: 20 }, 120, seededRng(7));
+  assert.ok(isBotUid(bot.uid));
+
+  const runBot = (skill: number, seed: number) => {
+    const r = seededRng(seed);
+    let st = createBotDuelState(424242, 40, skill);
+    let sec = 0;
+    for (let i = 0; i < 800 && !st.finished; i++) {
+      sec += 0.05;
+      st = stepBotDuel(st, 0.05, 40, r).nextState;
+    }
+    return { finished: st.finished, sec };
+  };
+
+  const slowRun = runBot(pemulaSkill, 1234);
+  const fastRun = runBot(legendaSkill, 1234);
+  assert.ok(slowRun.finished && fastRun.finished);
+  assert.ok(slowRun.sec > fastRun.sec, `expected Pemula (${slowRun.sec.toFixed(2)}s) slower than Legenda (${fastRun.sec.toFixed(2)}s)`);
+});

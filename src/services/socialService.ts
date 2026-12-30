@@ -1423,13 +1423,13 @@ export async function recordGuildWarRoundResult(
   if (summary.isComplete && !war.expAwarded && nextWinnerGuildId) {
     const loserGuildId = nextWinnerGuildId === war.guildAId ? war.guildBId : war.guildAId;
     await Promise.all([
-      grantGuildWarExp(nextWinnerGuildId, true),
-      grantGuildWarExp(loserGuildId, false),
+      grantGuildWarExp(nextWinnerGuildId, true, warId),
+      grantGuildWarExp(loserGuildId, false, warId),
     ]);
   }
 }
 
-async function grantGuildWarExp(guildId: string, won: boolean): Promise<void> {
+async function grantGuildWarExp(guildId: string, won: boolean, warId: string): Promise<void> {
   const ref = doc(db, 'guilds', guildId);
   try {
     const snap = await getDoc(ref);
@@ -1443,6 +1443,7 @@ async function grantGuildWarExp(guildId: string, won: boolean): Promise<void> {
       level: info.level,
       wins: Number(data.wins || 0) + (won ? 1 : 0),
       losses: Number(data.losses || 0) + (won ? 0 : 1),
+      lastWarId: warId,
       updatedAt: serverTimestamp(),
     });
   } catch {

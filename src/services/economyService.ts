@@ -16,7 +16,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { EmoteId, getEmoteDef } from '../game/emotes';
 import {
   BroadcastBannerConfig,
@@ -26,9 +26,11 @@ import {
   SeasonalEventConfig,
   SeasonalThemeId,
 } from '../game/events';
-import { getAccountLevelInfo } from '../game/levels';
+import { expRequiredForAccountLevel, getAccountLevelInfo } from '../game/levels';
+import { expRequiredForGuildLevel } from '../game/guild';
+import { getBiomeForHeight } from '../game/logic';
 import { NickStyleDef, getNickStyleDef, isNickStyleUnlocked } from '../game/nickStyles';
-import { CO_GM_MAX_BAN_MS, SpecialTitleId, getTitleRank, isValidSpecialTitle } from '../game/ranks';
+import { CO_GM_MAX_BAN_MS, GAME_MASTER_EMAIL, SpecialTitleId, getTitleRank, isValidSpecialTitle } from '../game/ranks';
 import {
   SeasonArchiveDoc,
   SeasonArchiveWinner,
@@ -215,6 +217,14 @@ export function subscribeGlobalEvents(cb: (config: GlobalEventsConfig) => void):
       const shopBundles = Array.isArray(rawShopBundles)
         ? (rawShopBundles as ShopBundleDef[])
         : null;
+      const rawBotConfig = d.botConfig as Record<string, unknown> | null | undefined;
+      const botConfig =
+        rawBotConfig && typeof rawBotConfig === 'object'
+          ? {
+              enabled: Boolean(rawBotConfig.enabled),
+              count: Math.max(0, Math.min(40, Math.floor(Number(rawBotConfig.count ?? 20)) || 0)),
+            }
+          : null;
 
       cb({
         coinRainEnabled: Boolean(d.coinRainEnabled),
@@ -236,6 +246,11 @@ export function subscribeGlobalEvents(cb: (config: GlobalEventsConfig) => void):
         gmHideLevel: Boolean(d.gmHideLevel),
         skinPricing,
         shopBundles,
+        botConfig,
+        bioEnabled: Boolean(d.bioEnabled),
+        snowResetEpoch: Number.isFinite(Number(d.snowResetEpoch))
+          ? Math.max(0, Math.min(100000, Math.floor(Number(d.snowResetEpoch))))
+          : 0,
       });
     },
     () => cb(DEFAULT_GLOBAL_EVENTS)
@@ -274,6 +289,14 @@ export async function updateGlobalEvents(
     gmHideLevel: Boolean(next.gmHideLevel),
     skinPricing: next.skinPricing ?? null,
     shopBundles: next.shopBundles ?? null,
+    botConfig: next.botConfig
+      ? {
+          enabled: Boolean(next.botConfig.enabled),
+          count: Math.max(0, Math.min(40, Math.floor(Number(next.botConfig.count)) || 0)),
+        }
+      : null,
+    bioEnabled: Boolean(next.bioEnabled),
+    snowResetEpoch: Math.max(0, Math.min(100000, Math.floor(Number(next.snowResetEpoch ?? 0)) || 0)),
   });
 }
 
@@ -716,6 +739,223 @@ export async function gmResetPlayerScoresByNinjaId(rawNinjaId: string): Promise<
     deleteDoc(doc(db, 'scores_rush', uid)).catch(() => undefined),
   ]);
   return username;
+}
+
+export interface GmPlayerEditData {
+  uid: string;
+  username: string;
+  trophies: number;
+  level: number;
+  accountExp: number;
+  classicScore: number | null;
+  rushTimeMs: number | null;
+  isGameMaster: boolean;
+  specialTitle: SpecialTitleId | null;
+  guildId: string | null;
+}
+
+export interface GmGuildEditData {
+  guildId: string;
+  name: string;
+  tag: string;
+  level: number;
+  exp: number;
+  wins: number;
+  losses: number;
+  memberCount: number;
+}
+
+export function computeTotalExpForAccountLevel(level: number): number {
+  const safeLv = Math.max(1, Math.min(1000, Math.floor(level) || 1));
+  let total = 0;
+  for (let lv = 1; lv < safeLv; lv++) {
+    total += expRequiredForAccountLevel(lv);
+  }
+  return total;
+}
+
+export function computeTotalExpForGuildLevel(level: number): number {
+  const safeLv = Math.max(1, Math.min(99, Math.floor(level) || 1));
+  let total = 0;
+  for (let lv = 1; lv < safeLv; lv++) {
+    total += expRequiredForGuildLevel(lv);
+  }
+  return total;
+}
+
+export async function gmLoadPlayerForEdit(rawNinjaId: string): Promise<GmPlayerEditData> {
+  const cleanLower = rawNinjaId.trim().replace(/[^a-zA-Z0-9_]/g, '').toLowerCase();
+  if (cleanLower.length < 3) throw new Error('ID Ninja minimal 3 karakter.');
+  const nameSnap = await getDoc(doc(db, 'usernames', cleanLower));
+  if (!nameSnap.exists()) throw new Error('ID Ninja tidak ditemukan.');
+  const uid = String(nameSnap.data().uid || '');
+  if (!uid) throw new Error('Data UID pemain tidak valid.');
+
+  const [profileSnap, classicSnap, rushSnap] = await Promise.all([
+    getDoc(doc(db, 'users', uid, 'public', 'profile')),
+    getDoc(doc(db, 'scores_classic', uid)).catch(() => null),
+    getDoc(doc(db, 'scores_rush', uid)).catch(() => null),
+  ]);
+  if (!profileSnap.exists()) throw new Error('Profil pemain tidak ditemukan.');
+  const p = profileSnap.data();
+  const classicData = classicSnap && classicSnap.exists() ? classicSnap.data() : null;
+  const rushData = rushSnap && rushSnap.exists() ? rushSnap.data() : null;
+  const exp = Math.max(0, Math.floor(Number(p.accountExp || 0)));
+  const lvInfo = getAccountLevelInfo(exp);
+
+  return {
+    uid,
+    username: String(p.username || nameSnap.data().username || cleanLower),
+    trophies: Math.max(0, Math.floor(Number(p.trophies || 0))),
+    level: Math.max(1, Math.floor(Number(p.accountLevel || lvInfo.level || 1))),
+    accountExp: exp,
+    classicScore: classicData ? Math.max(0, Math.floor(Number(classicData.score || 0))) : null,
+    rushTimeMs: rushData ? Math.max(0, Math.floor(Number(rushData.timeMs || 0))) : null,
+    isGameMaster: Boolean(p.isGameMaster),
+    specialTitle: isValidSpecialTitle(p.specialTitle) ? p.specialTitle : null,
+    guildId: typeof p.guildId === 'string' && p.guildId ? p.guildId : null,
+  };
+}
+
+export async function gmUpdatePlayerStats(payload: {
+  uid: string;
+  username: string;
+  trophies: number;
+  level: number;
+  classicScore: number | null;
+  rushTimeMs: number | null;
+  isGameMaster: boolean;
+  specialTitle: SpecialTitleId | null;
+}): Promise<void> {
+  const activeEmail = auth.currentUser?.email?.trim().toLowerCase() || '';
+  if (!auth.currentUser || activeEmail !== GAME_MASTER_EMAIL) {
+    throw new Error('Hanya akun GM Utama yang dapat menyimpan perubahan stats.');
+  }
+
+  const safeTrophies = Math.max(0, Math.min(1_000_000, Math.floor(Number(payload.trophies)) || 0));
+  const safeLevel = Math.max(1, Math.min(1000, Math.floor(Number(payload.level)) || 1));
+  const safeExp = Math.max(safeLevel === 1 ? 0 : 1, computeTotalExpForAccountLevel(safeLevel));
+  const titleLabel = getTitleRank(safeTrophies, payload.isGameMaster, payload.specialTitle).label;
+  const safeName = payload.username.trim().slice(0, 20) || 'Ninja';
+
+  const runStep = async (label: string, fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Gagal simpan ${label}: ${msg}`);
+    }
+  };
+
+  await runStep('Profil Pemain', () =>
+    updateDoc(doc(db, 'users', payload.uid, 'public', 'profile'), {
+      trophies: safeTrophies,
+      accountLevel: safeLevel,
+      accountExp: safeExp,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  await runStep('Papan Level', () =>
+    setDoc(doc(db, 'scores_level', payload.uid), {
+      uid: payload.uid,
+      playerName: safeName,
+      accountExp: safeExp,
+      accountLevel: safeLevel,
+      title: titleLabel,
+      isGameMaster: payload.isGameMaster,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  if (payload.classicScore !== null && Number.isFinite(payload.classicScore) && payload.classicScore > 0) {
+    const score = Math.max(1, Math.min(500_000, Math.floor(payload.classicScore)));
+    const height = Math.max(1, Math.min(50_000, Math.round(score / 23.5)));
+    const bestCombo = Math.max(1, Math.min(50_000, Math.round(height / 6.5)));
+    await runStep('Papan Bayangan', () =>
+      setDoc(doc(db, 'scores_classic', payload.uid), {
+        uid: payload.uid,
+        playerName: safeName,
+        score,
+        height,
+        bestCombo,
+        biome: getBiomeForHeight(height),
+        title: titleLabel,
+        isGameMaster: payload.isGameMaster,
+        createdAt: serverTimestamp(),
+      })
+    );
+  }
+
+  if (payload.rushTimeMs !== null && Number.isFinite(payload.rushTimeMs) && payload.rushTimeMs > 0) {
+    const timeMs = Math.max(1000, Math.min(600_000, Math.floor(payload.rushTimeMs)));
+    const bestCombo = Math.max(5, Math.min(5000, Math.round(42 - (timeMs - 14000) / 520)));
+    await runStep('Papan Kilat', () =>
+      setDoc(doc(db, 'scores_rush', payload.uid), {
+        uid: payload.uid,
+        playerName: safeName,
+        timeMs,
+        height: 80,
+        bestCombo,
+        title: titleLabel,
+        isGameMaster: payload.isGameMaster,
+        createdAt: serverTimestamp(),
+      })
+    );
+  }
+}
+
+export async function gmFindGuildForEdit(rawQuery: string): Promise<GmGuildEditData> {
+  const clean = rawQuery.trim().replace(/^#/, '').toLowerCase();
+  if (!clean) throw new Error('Masukkan nama atau tag guild.');
+  const snap = await getDocs(query(collection(db, 'guilds'), limit(80)));
+  const found = snap.docs.find((d) => {
+    const data = d.data();
+    const gName = String(data.name || '').toLowerCase();
+    const gTag = String(data.tag || '').replace(/^#/, '').toLowerCase();
+    return gTag === clean || gName === clean || gName.includes(clean) || d.id.toLowerCase() === clean;
+  });
+  if (!found) throw new Error('Guild tidak ditemukan di database.');
+  const g = found.data();
+  return {
+    guildId: found.id,
+    name: String(g.name || 'Guild'),
+    tag: String(g.tag || 'GLD'),
+    level: Math.max(1, Math.min(99, Math.floor(Number(g.level || 1)))),
+    exp: Math.max(0, Math.floor(Number(g.exp || 0))),
+    wins: Math.max(0, Math.floor(Number(g.wins || 0))),
+    losses: Math.max(0, Math.floor(Number(g.losses || 0))),
+    memberCount: Math.max(0, Math.floor(Number(g.memberCount || 0))),
+  };
+}
+
+export async function gmUpdateGuildStats(payload: {
+  guildId: string;
+  level: number;
+  wins: number;
+  losses: number;
+}): Promise<{ level: number; exp: number; wins: number; losses: number }> {
+  const activeEmail = auth.currentUser?.email?.trim().toLowerCase() || '';
+  if (!auth.currentUser || activeEmail !== GAME_MASTER_EMAIL) {
+    throw new Error('Hanya akun GM Utama yang dapat menyimpan perubahan guild.');
+  }
+  const level = Math.max(1, Math.min(99, Math.floor(Number(payload.level)) || 1));
+  const exp = computeTotalExpForGuildLevel(level);
+  const wins = Math.max(0, Math.min(100_000, Math.floor(Number(payload.wins)) || 0));
+  const losses = Math.max(0, Math.min(100_000, Math.floor(Number(payload.losses)) || 0));
+  try {
+    await updateDoc(doc(db, 'guilds', payload.guildId), {
+      level,
+      exp,
+      wins,
+      losses,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Gagal simpan Data Guild: ${msg}`);
+  }
+  return { level, exp, wins, losses };
 }
 
 // ============================================================

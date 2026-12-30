@@ -40,6 +40,13 @@ export interface DuelRoomData {
   guestName: string | null;
   winnerUid: string | null;
   startedAtMs: number | null;
+  /** True for client-side Duel Kembar matches paired against a GM-enabled bot */
+  isBotMatch?: boolean;
+  botMeta?: {
+    skin: string;
+    trophies: number;
+    skill: number;
+  };
 }
 
 export interface DuelPlayerData {
@@ -86,7 +93,7 @@ async function enrichEntriesWithLiveProfiles<
 
   const uidSet = new Set<string>();
   for (const e of entries) {
-    if (e.uid) uidSet.add(e.uid);
+    if (e.uid && !e.uid.startsWith('bot_')) uidSet.add(e.uid);
   }
   if (uidSet.size === 0) return entries;
 
@@ -170,7 +177,7 @@ export async function fetchCloudClassicLeaderboard(): Promise<LeaderboardEntry[]
         createdAt: data.createdAt?.toMillis?.() ?? Date.now(),
       };
     });
-    const deduped = rankLeaderboard(raw, LEADERBOARD_LIMIT);
+    const deduped = rankLeaderboard(raw, 100);
     return await enrichEntriesWithLiveProfiles(deduped);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -246,7 +253,7 @@ export async function fetchCloudRushLeaderboard(): Promise<RushLeaderboardEntry[
         createdAt: data.createdAt?.toMillis?.() ?? Date.now(),
       };
     });
-    const deduped = rankRushLeaderboard(raw, LEADERBOARD_LIMIT);
+    const deduped = rankRushLeaderboard(raw, 100);
     return await enrichEntriesWithLiveProfiles(deduped);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -328,7 +335,7 @@ export async function fetchCloudLevelLeaderboard(): Promise<LevelLeaderboardEntr
     }
     const ranked = Array.from(byUid.values())
       .sort((a, b) => b.accountExp - a.accountExp || a.updatedAt - b.updatedAt)
-      .slice(0, LEADERBOARD_LIMIT);
+      .slice(0, 100);
     return await enrichEntriesWithLiveProfiles(ranked);
   } catch {
     return [];

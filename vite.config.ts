@@ -18,7 +18,7 @@ export default defineConfig(() => {
           lang: 'id',
           name: 'Kage Climb',
           short_name: 'KageClimb',
-          description: 'Game ninja 2D retro memanjat pohon dengan mode Bayangan, Kilat Puncak, dan Duel Kembar online.',
+          description: 'Mainkan Kage Climb, game ninja 2D retro memanjat pohon bambu! Taklukkan mode Bayangan, Kilat Puncak, Duel Kembar online, Guild, dan papan skor musiman.',
           theme_color: '#161124',
           background_color: '#161124',
           display: 'standalone',

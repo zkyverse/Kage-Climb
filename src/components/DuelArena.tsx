@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RetroAudioEngine } from '../game/audio';
+import { BotDuelState, createBotDuelState, stepBotDuel } from '../game/bots';
 import { EmoteId, getEmoteDef } from '../game/emotes';
 import { SeasonalThemeId } from '../game/events';
 import {
@@ -9,7 +10,7 @@ import {
   generateNextSegment,
   tickComboTimer,
 } from '../game/logic';
-import { DUEL_LOSS_TROPHIES, DUEL_WIN_TROPHIES } from '../game/ranks';
+import { DUEL_LOSS_TROPHIES, DUEL_WIN_TROPHIES, getTitleRank } from '../game/ranks';
 import { NinjaSkinId, getNinjaSkin } from '../game/skins';
 import {
   BIOME_PALETTES,
@@ -43,6 +44,7 @@ import {
   subscribeDuelPlayers,
   subscribeDuelRoom,
 } from '../services/gameCloudService';
+import { fetchPlayerInspectByUid } from '../services/playerInspectService';
 import { EmotePickerPopup } from './EmoteBar';
 
 interface DuelArenaProps {
@@ -189,6 +191,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   const [oppName, setOppName] = useState<string>(
     initialRoom.hostUid === myUid ? initialRoom.guestName || 'Lawan' : initialRoom.hostName
   );
+  const [oppTrophies, setOppTrophies] = useState<number | null>(
+    initialRoom.isBotMatch ? (initialRoom.botMeta?.trophies ?? null) : null
+  );
   const [isStunned, setIsStunned] = useState(false);
   const [isOppStunned, setIsOppStunned] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -281,6 +286,17 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   const myNameRef = useRef(myName);
   myNameRef.current = myName;
 
+  const isBotMatch = Boolean(initialRoom.isBotMatch);
+  const botDuelRef = useRef<BotDuelState | null>(
+    isBotMatch
+      ? createBotDuelState(
+          initialRoom.seed,
+          initialRoom.summitHeight,
+          initialRoom.botMeta?.skill ?? 0.72
+        )
+      : null
+  );
+
   const oppDataRef = useRef<{
     height: number;
     side: Side;
@@ -294,9 +310,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     stunUntilMs: 0,
     hits: 0,
     name: oppName,
-    skin: 'default',
+    skin: isBotMatch ? getNinjaSkin(initialRoom.botMeta?.skin).id : 'default',
   });
-  const oppInitializedRef = useRef(false);
+  const oppInitializedRef = useRef(isBotMatch);
   const oppLocalStunRef = useRef(0);
   const duelCompleteCalledRef = useRef(false);
 
@@ -431,8 +447,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     };
   }, []);
 
-  // Subscribe to Firestore room & players in real time
+  // Subscribe to Firestore room & players in real time (skipped for local bot duels)
   useEffect(() => {
+    if (isBotMatch) return;
     const unsubRoom = subscribeDuelRoom(initialRoom.roomId, (nextRoom) => {
       if (!nextRoom) return;
       roomRef.current = nextRoom;
@@ -499,7 +516,29 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       unsubRoom();
       unsubPlayers();
     };
-  }, [initialRoom.roomId, myUid]);
+  }, [initialRoom.roomId, myUid, isBotMatch]);
+
+  // Fetch real opponent's trophy count once (bot duels already carry botMeta.trophies)
+  const opponentUidForLookup =
+    !isBotMatch
+      ? room.hostUid === myUid
+        ? room.guestUid
+        : room.hostUid
+      : null;
+  useEffect(() => {
+    if (!opponentUidForLookup) return;
+    let cancelled = false;
+    void fetchPlayerInspectByUid(opponentUidForLookup)
+      .then((info) => {
+        if (!cancelled && info) {
+          setOppTrophies(info.trophies);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [opponentUidForLookup]);
 
   // Settle Duel Kembar trophies (+20 win / -10 loss, min 0) and optional Guild War result EXACTLY ONCE!
   useEffect(() => {
@@ -571,16 +610,23 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
             setCountdownLabel('GAS!');
             audioRef.current?.playCountdown(true);
             localStateRef.current.timeElapsed = 0;
-            void markDuelRoomPlaying(r.roomId);
+            if (isBotMatch) {
+              const nextRoom: DuelRoomData = { ...r, status: 'playing' };
+              roomRef.current = nextRoom;
+              setRoom(nextRoom);
+            } else {
+              void markDuelRoomPlaying(r.roomId);
+            }
           }
           countdownTimerRef.current = window.setTimeout(() => setCountdownLabel(''), 550);
         }
       }
     }, 100);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [isBotMatch]);
 
   const syncMyState = (force = false) => {
+    if (isBotMatch) return;
     const now = performance.now();
     if (!force && now - lastSyncRef.current < 120) return;
     lastSyncRef.current = now;
@@ -615,13 +661,13 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   const handleExitDuel = async () => {
     const r = roomRef.current;
     if (r.status === 'waiting') {
-      await cancelDuelRoom(r.roomId);
+      if (!isBotMatch) await cancelDuelRoom(r.roomId);
     } else if ((r.status === 'playing' || r.status === 'countdown') && !trophySettledRef.current) {
       forfeitedRef.current = true;
       trophySettledRef.current = true;
       const opponentUid = r.hostUid === myUid ? r.guestUid : r.hostUid;
       if (opponentUid) {
-        await declareDuelWinner(r.roomId, opponentUid);
+        if (!isBotMatch) await declareDuelWinner(r.roomId, opponentUid);
         if (onDuelComplete && !duelCompleteCalledRef.current) {
           duelCompleteCalledRef.current = true;
           onDuelComplete(opponentUid, { ...r, status: 'finished', winnerUid: opponentUid });
@@ -630,7 +676,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
           const nextTrophies = await awardDuelTrophies(profile, false);
           onTrophiesUpdated(nextTrophies);
         }
-      } else {
+      } else if (!isBotMatch) {
         await cancelDuelRoom(r.roomId);
       }
     }
@@ -711,7 +757,13 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       spawnBurst(1, cx, LANE_PLAYER_Y - 16, 28, ['#ffd43b', '#fff9db', '#ff6b6b', '#51cf66'], 160);
       audioRef.current?.playVictory();
       syncMyState(true);
-      void declareDuelWinner(r.roomId, myUid);
+      if (isBotMatch) {
+        const finishedRoom: DuelRoomData = { ...r, status: 'finished', winnerUid: myUid };
+        roomRef.current = finishedRoom;
+        setRoom(finishedRoom);
+      } else {
+        void declareDuelWinner(r.roomId, myUid);
+      }
       return;
     }
 
@@ -855,8 +907,9 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         drawTrunkSegment(octx, cx, segY, TRUNK_W, SEG_H, seg.barkVariant, palette, seg.index);
       }
 
+      const activeDuelTheme = seasonalThemeRef.current;
       const baseY = Math.round(LANE_PLAYER_Y + vis.scrollY + SEG_H / 2);
-      drawForestGround(octx, vw, HALF_H, cx, baseY, TRUNK_W, palette, time);
+      drawForestGround(octx, vw, HALF_H, cx, baseY, TRUNK_W, palette, time, activeDuelTheme);
 
       // Branches & coins
       for (const seg of state.segments) {
@@ -875,7 +928,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
             seg.branchStyle,
             palette,
             time,
-            isDanger ? 1 : 0
+            isDanger ? 1 : 0,
+            activeDuelTheme
           );
         }
         if (seg.coin) {
@@ -1038,6 +1092,42 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         if (prevStun > 0 && localStateRef.current.stunRemaining <= 0) {
           setIsStunned(false);
         }
+        if (isBotMatch && botDuelRef.current && !botDuelRef.current.finished) {
+          const step = stepBotDuel(botDuelRef.current, dt, roomRef.current.summitHeight);
+          botDuelRef.current = step.nextState;
+          if (step.climbed) {
+            triggerLaneHop(0, oppVisRef.current, step.prevSide, step.nextState.side, step.nextState.height);
+            oppDataRef.current = {
+              ...oppDataRef.current,
+              height: step.nextState.height,
+              side: step.nextState.side,
+            };
+            setOppHeight(step.nextState.height);
+          } else if (step.hitBranch) {
+            const cx = Math.round(virtualWRef.current / 2);
+            const hitX = cx + (step.nextState.side === 'left' ? -PLAYER_OFFSET_X : PLAYER_OFFSET_X);
+            oppVisRef.current.hitFlash = 0.1;
+            oppLocalStunRef.current = DUEL_STUN_SECONDS;
+            setIsOppStunned(true);
+            spawnBurst(0, hitX, LANE_PLAYER_Y - SEG_H + 8, 20, ['#7a4d32', '#3d2217', '#ff6b6b', '#ffe58f'], 150);
+            spawnFloatText(0, hitX, LANE_PLAYER_Y - 26, 'PUSING!', '#ff8787');
+            oppDataRef.current = {
+              ...oppDataRef.current,
+              side: step.nextState.side,
+              hits: step.nextState.hits,
+            };
+          }
+          if (step.reachedSummit && roomRef.current.status === 'playing') {
+            const botUid = roomRef.current.guestUid || 'bot_opponent';
+            const finishedRoom: DuelRoomData = {
+              ...roomRef.current,
+              status: 'finished',
+              winnerUid: botUid,
+            };
+            roomRef.current = finishedRoom;
+            setRoom(finishedRoom);
+          }
+        }
         uiTimer += dt;
         if (uiTimer >= 0.1) {
           uiTimer = 0;
@@ -1169,6 +1259,21 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
               style={{ transform: `scaleX(${oppPct / 100})` }}
             />
           </div>
+          {oppTrophies !== null && (
+            <div className="flex items-center gap-1.5 text-[10px] font-bold leading-none">
+              <span
+                className="text-stroke-sm inline-flex items-center gap-1 rounded border border-[#ffd43b]/50 bg-[#1a1026]/85 px-1.5 py-0.5 tabular-nums text-[#ffd43b]"
+              >
+                🏆 {oppTrophies}
+              </span>
+              <span
+                className="text-stroke-sm truncate text-[9px]"
+                style={{ color: getTitleRank(oppTrophies, false, null).accent }}
+              >
+                {getTitleRank(oppTrophies, false, null).label}
+              </span>
+            </div>
+          )}
           {isOppStunned && (
             <span className="font-pixel text-stroke-sm text-[10px] text-[#ffd43b]">
               PUSING!

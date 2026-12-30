@@ -1,3 +1,4 @@
+import type { BotConfig } from './bots';
 import type { ShopBundleDef, SkinPriceOverride } from './skins';
 
 export type SeasonalThemeId = 'none' | 'snow' | 'ketupat' | 'angpao' | 'lentera' | 'merdeka';
@@ -44,6 +45,9 @@ export interface GlobalEventsConfig {
   gmHideLevel?: boolean;
   skinPricing?: Record<string, SkinPriceOverride> | null;
   shopBundles?: ShopBundleDef[] | null;
+  botConfig?: BotConfig | null;
+  bioEnabled?: boolean;
+  snowResetEpoch?: number;
   updatedAtMs?: number;
 }
 
@@ -72,6 +76,9 @@ export const DEFAULT_GLOBAL_EVENTS: GlobalEventsConfig = {
   gmHideLevel: false,
   skinPricing: null,
   shopBundles: null,
+  botConfig: null,
+  bioEnabled: false,
+  snowResetEpoch: 0,
 };
 
 export const SEASONAL_THEME_META: Record<
@@ -80,9 +87,9 @@ export const SEASONAL_THEME_META: Record<
 > = {
   none: { label: 'Nonaktif', icon: '○', tokenDefault: 'Token', accent: '#b8a5cc' },
   snow: { label: 'Salju Natal', icon: '❄', tokenDefault: 'Salju', accent: '#74c0fc' },
-  ketupat: { label: 'Ketupat (Lebaran)', icon: '◈', tokenDefault: 'Ketupat', accent: '#63e6be' },
-  angpao: { label: 'Angpao (Imlek)', icon: '🧧', tokenDefault: 'Angpao', accent: '#ff6b6b' },
-  lentera: { label: 'Lentera Emas', icon: '🏮', tokenDefault: 'Lentera', accent: '#ffd43b' },
+  ketupat: { label: 'Lebaran (Ketupat)', icon: '◈', tokenDefault: 'Ketupat', accent: '#63e6be' },
+  angpao: { label: 'Imlek (Lampion)', icon: '🏮', tokenDefault: 'Angpao', accent: '#ff6b6b' },
+  lentera: { label: 'Lentera Emas', icon: '✨', tokenDefault: 'Lentera', accent: '#ffd43b' },
   merdeka: { label: 'Merdeka 17 Agt', icon: '★', tokenDefault: 'Bintang', accent: '#ff8787' },
 };
 

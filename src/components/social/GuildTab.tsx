@@ -1,5 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LevelBadge } from '../LevelBadge';
+import { findBotGuildById, getBotGuilds, isBotGuildId } from '../../game/bots';
+import {
+  DEFAULT_GUILD_EMBLEM_COLOR,
+  DEFAULT_GUILD_EMBLEM_ICON,
+  GuildEmblemColorId,
+  GuildEmblemIconId,
+  buildGuildEmblemDataUrl,
+} from '../../game/guildEmblems';
+import { GuildEmblemPicker } from '../GuildEmblemPicker';
 import { GlobalEventsConfig, isGuildMissionActive } from '../../game/events';
 import {
   GUILD_JOIN_MODE_META,
@@ -120,7 +129,14 @@ export const GuildTab: React.FC<GuildTabProps> = ({
   // Create form state (5-char random alphanumeric tag assigned automatically, e.g. K87JH)
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
-  const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [createEmblemIcon, setCreateEmblemIcon] = useState<GuildEmblemIconId>(DEFAULT_GUILD_EMBLEM_ICON);
+  const [createEmblemColor, setCreateEmblemColor] = useState<GuildEmblemColorId>(DEFAULT_GUILD_EMBLEM_COLOR);
+  const [logoPreview, setLogoPreview] = useState<string | null>(() =>
+    buildGuildEmblemDataUrl(DEFAULT_GUILD_EMBLEM_ICON, DEFAULT_GUILD_EMBLEM_COLOR)
+  );
+  const [showLogoPicker, setShowLogoPicker] = useState(false);
+  const [editEmblemIcon, setEditEmblemIcon] = useState<GuildEmblemIconId>(DEFAULT_GUILD_EMBLEM_ICON);
+  const [editEmblemColor, setEditEmblemColor] = useState<GuildEmblemColorId>(DEFAULT_GUILD_EMBLEM_COLOR);
 
   // Chat state
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
@@ -147,7 +163,29 @@ export const GuildTab: React.FC<GuildTabProps> = ({
 
   useEffect(() => {
     if (!myGuild || browsingOther) {
-      void fetchAllGuilds().then(setBrowseList).catch(() => setBrowseList([]));
+      const botGuilds: GuildData[] = getBotGuilds(eventsConfig?.botConfig).map((g) => ({
+        guildId: g.guildId,
+        name: g.name,
+        tag: g.tag,
+        description: g.description,
+        logoDataUrl: g.logoDataUrl,
+        leaderUid: g.leaderUid,
+        coLeaderUids: g.coLeaderUids,
+        memberUids: g.memberUids,
+        memberCount: g.memberCount,
+        exp: g.exp,
+        level: getGuildLevelInfo(g.exp).level,
+        wins: g.wins,
+        losses: g.losses,
+        joinMode: g.joinMode,
+        minTrophies: g.minTrophies,
+        minLevel: g.minLevel,
+        invitedUids: [],
+        createdAtMs: g.createdAtMs,
+      }));
+      void fetchAllGuilds()
+        .then((real) => setBrowseList([...real, ...botGuilds]))
+        .catch(() => setBrowseList(botGuilds));
     }
     if (!myGuild) {
       setHelpRequests([]);
@@ -245,7 +283,9 @@ export const GuildTab: React.FC<GuildTabProps> = ({
       setShowCreate(false);
       setName('');
       setDesc('');
-      setLogoPreview(null);
+      setCreateEmblemIcon(DEFAULT_GUILD_EMBLEM_ICON);
+      setCreateEmblemColor(DEFAULT_GUILD_EMBLEM_COLOR);
+      setLogoPreview(buildGuildEmblemDataUrl(DEFAULT_GUILD_EMBLEM_ICON, DEFAULT_GUILD_EMBLEM_COLOR));
       onGuildChanged(created.guildId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat guild.');
@@ -277,6 +317,24 @@ export const GuildTab: React.FC<GuildTabProps> = ({
     setErrorMsg('');
     setInfoMsg('');
     try {
+      if (isBotGuildId(g.guildId)) {
+        const bg = findBotGuildById(g.guildId);
+        setPreviewMembers(
+          bg
+            ? bg.members.map((m) => ({
+                uid: m.uid,
+                name: m.name,
+                role: m.role,
+                trophies: m.trophies,
+                level: m.level,
+                isGameMaster: false,
+                specialTitle: null,
+                nickStyle: null,
+              }))
+            : []
+        );
+        return;
+      }
       const roster = await fetchGuildMembersOnce(g.guildId);
       setPreviewMembers(roster);
     } catch {
@@ -507,27 +565,44 @@ export const GuildTab: React.FC<GuildTabProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-3 border-2 border-[#3b242e] bg-[#160f24] p-2.5">
-            <GuildLogoThumb logo={logoPreview} tag="NEW" />
-            <div className="flex flex-1 flex-col gap-1">
-              <input
-                ref={createFileRef}
-                type="file"
-                accept="image/*"
-                onChange={(e) => void handlePickLogo(e, 'create')}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => createFileRef.current?.click()}
-                className="pixel-btn cursor-pointer bg-[#2a213d] px-3 py-1.5 text-[10px] font-bold text-[#ffd43b] w-fit"
-              >
-                PILIH LOGO GALERI
-              </button>
-              <span className="text-[10px] text-[#a795b8]">
-                Otomatis dipotong persegi kecil agar cepat dimuat.
-              </span>
-            </div>
+          <div className="space-y-2">
+            <GuildEmblemPicker
+              iconId={createEmblemIcon}
+              colorId={createEmblemColor}
+              previewLabel="Logo Guild"
+              onChangeIcon={(icon) => {
+                setCreateEmblemIcon(icon);
+                setLogoPreview(buildGuildEmblemDataUrl(icon, createEmblemColor));
+              }}
+              onChangeColor={(color) => {
+                setCreateEmblemColor(color);
+                setLogoPreview(buildGuildEmblemDataUrl(createEmblemIcon, color));
+              }}
+            />
+            {profile.isGameMaster && (
+              <div className="flex items-center justify-between gap-2 border border-amber-400/40 bg-[#1a112a] p-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <GuildLogoThumb logo={logoPreview} tag="GM" size="sm" />
+                  <span className="text-[10px] text-amber-200">
+                    Khusus GM: boleh unggah foto galeri.
+                  </span>
+                </div>
+                <input
+                  ref={createFileRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handlePickLogo(e, 'create')}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => createFileRef.current?.click()}
+                  className="pixel-btn shrink-0 cursor-pointer bg-[#2a213d] px-2.5 py-1.5 text-[9px] font-bold text-[#ffd43b]"
+                >
+                  PILIH FOTO GM
+                </button>
+              </div>
+            )}
           </div>
 
           <input
@@ -697,7 +772,11 @@ export const GuildTab: React.FC<GuildTabProps> = ({
 
           {/* Join / Request / Read-only Footer */}
           <div className="shrink-0 pt-1">
-            {isOwn ? (
+            {isBotGuildId(previewGuild.guildId) ? (
+              <div className="border border-white/15 bg-[#1a112a] py-2 text-center text-[11px] text-[#b8a5cc]">
+                Guild ini sedang penuh / tidak membuka pendaftaran umum.
+              </div>
+            ) : isOwn ? (
               <div className="border border-[#40c057]/50 bg-[#122e20] py-2 text-center text-[11px] font-bold text-[#8ce99a]">
                 Ini adalah guild-mu saat ini
               </div>
@@ -923,29 +1002,88 @@ export const GuildTab: React.FC<GuildTabProps> = ({
               <div className="flex gap-1">
                 <button
                   type="button"
-                  onClick={() => setShowSettings((v) => !v)}
+                  onClick={() => {
+                    setShowLogoPicker(false);
+                    setShowSettings((v) => !v);
+                  }}
                   className="cursor-pointer border border-[#d4a359] bg-[#2a213d] px-2 py-0.5 text-[9px] font-bold text-[#ffd43b]"
                 >
                   {showSettings ? 'Tutup' : 'Atur'}
                 </button>
-                <input
-                  ref={editFileRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => void handlePickLogo(e, 'edit')}
-                  className="hidden"
-                />
                 <button
                   type="button"
-                  onClick={() => editFileRef.current?.click()}
+                  onClick={() => {
+                    setShowSettings(false);
+                    setShowLogoPicker((v) => !v);
+                  }}
                   className="cursor-pointer border border-[#d4a359]/60 bg-[#2a213d] px-2 py-0.5 text-[9px] font-bold text-[#e5dbff]"
                 >
-                  Logo
+                  {showLogoPicker ? 'Tutup' : 'Logo'}
                 </button>
               </div>
             )}
           </div>
         </div>
+
+        {/* Inline Officer Logo Emblem Picker Panel */}
+        {amOfficer && showLogoPicker && (
+          <div className="space-y-2 border-t border-[#d4a359]/30 pt-2">
+            <GuildEmblemPicker
+              iconId={editEmblemIcon}
+              colorId={editEmblemColor}
+              previewLabel="Pratinjau Logo"
+              onChangeIcon={setEditEmblemIcon}
+              onChangeColor={setEditEmblemColor}
+            />
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  if (!myGuild) return;
+                  setErrorMsg('');
+                  setInfoMsg('');
+                  setBusy(true);
+                  try {
+                    const url = buildGuildEmblemDataUrl(editEmblemIcon, editEmblemColor);
+                    await updateGuildLogo(myGuild.guildId, url);
+                    setInfoMsg('Logo guild berhasil diperbarui!');
+                    setShowLogoPicker(false);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : 'Gagal memperbarui logo.');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="flex-1 cursor-pointer bg-[#2b8a3e] py-1.5 text-[10px] font-bold text-white"
+              >
+                {busy ? 'MENYIMPAN...' : 'SIMPAN LOGO'}
+              </button>
+              {profile.isGameMaster && (
+                <>
+                  <input
+                    ref={editFileRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={async (e) => {
+                      await handlePickLogo(e, 'edit');
+                      setShowLogoPicker(false);
+                    }}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => editFileRef.current?.click()}
+                    className="cursor-pointer border border-amber-400/60 bg-[#2a213d] px-2.5 py-1.5 text-[9px] font-bold text-[#ffd43b]"
+                  >
+                    UNGGAH FOTO (GM)
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Inline Officer Settings Panel */}
         {amOfficer && showSettings && (

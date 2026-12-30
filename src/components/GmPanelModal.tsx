@@ -14,18 +14,21 @@ import {
   Tag,
   Trash2,
   Trophy,
+  Users,
   Wand2,
   X,
   Zap,
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { BGM_TRACKS } from '../game/audio';
+import { DEFAULT_BOT_CONFIG, MAX_BOT_COUNT, clampBotCount } from '../game/bots';
 import {
   GlobalEventsConfig,
   GuildMissionConfig,
   SEASONAL_THEME_META,
   SeasonalThemeId,
   formatRemainingDuration,
+  getEffectiveSeasonalEvent,
   isGuildMissionActive,
   isSoulEventActive,
 } from '../game/events';
@@ -37,22 +40,13 @@ import {
   isSeasonResetDue,
 } from '../game/seasons';
 import {
-  AURA_OPTIONS,
   CURRENCY_LABELS,
-  FACE_OPTIONS,
-  HEADGEAR_OPTIONS,
   NinjaSkinDef,
   RARITY_META,
-  SCARF_OPTIONS,
-  SKIN_PRESETS,
   ShopBundleDef,
-  SkinAuraId,
   SkinCurrency,
-  SkinFaceId,
-  SkinHeadgearId,
   SkinPriceOverride,
   SkinRarity,
-  SkinScarfId,
   getAllSkins,
   getCustomSkins,
   getEffectiveBundles,
@@ -67,6 +61,8 @@ import { EMOTES, formatRupiah, getEmoteDef } from '../game/emotes';
 import {
   BanRecord,
   CoGmRecord,
+  GmGuildEditData,
+  GmPlayerEditData,
   QrisOrderDoc,
   RedeemCodeDoc,
   SpecialTitleRecord,
@@ -78,7 +74,11 @@ import {
   deleteCustomSkin,
   deleteRedeemCode,
   executeWeeklySeasonReset,
+  gmFindGuildForEdit,
+  gmLoadPlayerForEdit,
   gmResetPlayerScoresByNinjaId,
+  gmUpdateGuildStats,
+  gmUpdatePlayerStats,
   rejectQrisOrder,
   revokeCoGm,
   revokeSpecialTitle,
@@ -93,7 +93,7 @@ import {
   updateGlobalEvents,
 } from '../services/economyService';
 
-type GmTab = 'events' | 'skins' | 'harga' | 'qris' | 'season' | 'ban' | 'titles' | 'cogm';
+type GmTab = 'events' | 'skins' | 'harga' | 'qris' | 'season' | 'ban' | 'titles' | 'cogm' | 'stats';
 
 interface GmPanelModalProps {
   open: boolean;
@@ -272,7 +272,19 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const [seasonalToken, setSeasonalToken] = useState(
     eventsConfig.seasonalEvent?.tokenName ?? 'Ketupat'
   );
+  const [confirmResetSnow, setConfirmResetSnow] = useState(false);
   const [bannerText, setBannerText] = useState(eventsConfig.broadcastBanner?.text ?? '');
+  const [botEnabled, setBotEnabled] = useState<boolean>(
+    Boolean(eventsConfig.botConfig?.enabled)
+  );
+  const [botCount, setBotCount] = useState<number>(
+    clampBotCount(eventsConfig.botConfig?.count ?? DEFAULT_BOT_CONFIG.count)
+  );
+
+  useEffect(() => {
+    setBotEnabled(Boolean(eventsConfig.botConfig?.enabled));
+    setBotCount(clampBotCount(eventsConfig.botConfig?.count ?? DEFAULT_BOT_CONFIG.count));
+  }, [eventsConfig.botConfig?.enabled, eventsConfig.botConfig?.count]);
 
   // Guild mission form state
   const [missionTitle, setMissionTitle] = useState(
@@ -291,31 +303,11 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     eventsConfig.guildMission?.rewardGuildExp ?? 200
   );
 
-  // Studio / AI Skin generator state
+  // Pure AI Skin Generator state (no legacy Studio presets/dropdowns)
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
-  const [aiPendingReview, setAiPendingReview] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
-  const [showManualTune, setShowManualTune] = useState(false);
-
-  const [draft, setDraft] = useState<NinjaSkinDef>(() => {
-    const p = SKIN_PRESETS[0];
-    return {
-      id: `evt_${p.key}_${new Date().getFullYear()}`,
-      name: p.name,
-      rarity: p.rarity,
-      rarityLabel: RARITY_META[p.rarity].label,
-      rarityColor: RARITY_META[p.rarity].color,
-      currency: p.currency,
-      price: p.price,
-      description: p.description,
-      yearBadge: p.yearBadge,
-      parts: { ...p.parts },
-      palette: { ...p.palette },
-      isCustom: true,
-      active: false,
-    };
-  });
+  const [aiDraft, setAiDraft] = useState<NinjaSkinDef | null>(null);
 
   // Live GM / Co-GM subscriptions
   const [qrisOrders, setQrisOrders] = useState<QrisOrderDoc[]>([]);
@@ -342,6 +334,20 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const [titleType, setTitleType] = useState<SpecialTitleId>('vip');
 
   const [coGmTargetId, setCoGmTargetId] = useState('');
+
+  // GM Direct Stats Editor state (Player & Guild — no Firebase Console needed!)
+  const [editPlayerQuery, setEditPlayerQuery] = useState('');
+  const [editPlayerData, setEditPlayerData] = useState<GmPlayerEditData | null>(null);
+  const [editTrophies, setEditTrophies] = useState('0');
+  const [editLevel, setEditLevel] = useState('1');
+  const [editClassicScore, setEditClassicScore] = useState('');
+  const [editRushSec, setEditRushSec] = useState('');
+
+  const [editGuildQuery, setEditGuildQuery] = useState('');
+  const [editGuildData, setEditGuildData] = useState<GmGuildEditData | null>(null);
+  const [editGuildLevel, setEditGuildLevel] = useState('1');
+  const [editGuildWins, setEditGuildWins] = useState('0');
+  const [editGuildLosses, setEditGuildLosses] = useState('0');
 
   // Dynamic Pricing & Bundles Editor state (Owner GM Utama Only)
   const [priceDrafts, setPriceDrafts] = useState<Record<string, SkinPriceOverride>>({});
@@ -406,25 +412,6 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     window.setTimeout(() => setStatusMsg(null), 4000);
   };
 
-  const applyPreset = (key: string) => {
-    const p = SKIN_PRESETS.find((x) => x.key === key) || SKIN_PRESETS[0];
-    setDraft({
-      id: `evt_${p.key}_${Math.floor(Date.now() / 1000) % 10000}`,
-      name: p.name,
-      rarity: p.rarity,
-      rarityLabel: RARITY_META[p.rarity].label,
-      rarityColor: RARITY_META[p.rarity].color,
-      currency: p.currency,
-      price: p.price,
-      description: p.description,
-      yearBadge: p.yearBadge,
-      parts: { ...p.parts },
-      palette: { ...p.palette },
-      isCustom: true,
-      active: true,
-    });
-  };
-
   const handleToggleRaid = async (enable: boolean, manual = false) => {
     setBusy(true);
     try {
@@ -440,25 +427,6 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
       flash('ok', enable ? `Coin Raid ${raidMult}× diaktifkan!` : 'Coin Raid dimatikan.');
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal memperbarui event.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleToggleSnow = async (enable: boolean) => {
-    setBusy(true);
-    try {
-      await updateGlobalEvents(
-        {
-          ...eventsConfig,
-          snowEnabled: enable,
-          snowUntilMs: null,
-        },
-        { asCoGm: isCoGmOnly }
-      );
-      flash('ok', enable ? 'Salju Natal diaktifkan.' : 'Salju Natal dimatikan.');
-    } catch (e) {
-      flash('err', e instanceof Error ? e.message : 'Gagal memperbarui salju.');
     } finally {
       setBusy(false);
     }
@@ -484,12 +452,16 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   };
 
   const handleSaveSeasonalEvent = async (enable: boolean) => {
+    const activeEnable = enable && seasonalTheme !== 'none';
+    const isSnow = activeEnable && seasonalTheme === 'snow';
     setBusy(true);
     try {
       await updateGlobalEvents(
         {
           ...eventsConfig,
-          seasonalEvent: enable
+          snowEnabled: isSnow,
+          snowUntilMs: null,
+          seasonalEvent: activeEnable
             ? {
                 active: true,
                 theme: seasonalTheme,
@@ -501,9 +473,35 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
         },
         { asCoGm: isCoGmOnly }
       );
-      flash('ok', enable ? `Event ${seasonalTitle} aktif!` : 'Event musiman dimatikan.');
+      flash(
+        'ok',
+        activeEnable
+          ? `Event ${seasonalTitle.trim() || SEASONAL_THEME_META[seasonalTheme].label} aktif!`
+          : 'Event musiman dimatikan.'
+      );
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal menyimpan event musiman.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetAllSnowflakes = async () => {
+    if (isCoGmOnly) return;
+    const nextEpoch = Math.max(0, Math.floor(Number(eventsConfig.snowResetEpoch ?? 0)) || 0) + 1;
+    setBusy(true);
+    try {
+      await updateGlobalEvents({
+        ...eventsConfig,
+        snowResetEpoch: nextEpoch,
+      });
+      setConfirmResetSnow(false);
+      flash(
+        'ok',
+        `Reset keping salju aktif (Periode #${nextEpoch})! Semua pemain otomatis kembali ke 0 saat membuka game.`
+      );
+    } catch (e) {
+      flash('err', e instanceof Error ? e.message : 'Gagal mereset keping salju.');
     } finally {
       setBusy(false);
     }
@@ -594,10 +592,8 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
         setAiError(data.error || 'Gagal membuat desain skin dengan AI.');
         return;
       }
-      setDraft({ ...data.skin, isCustom: true, active: false });
-      setAiPendingReview(true);
-      setShowManualTune(false);
-      flash('ok', `Draft "${data.skin.name}" siap ditinjau! Cek pose diam & manjat sebelum ACC.`);
+      setAiDraft({ ...data.skin, isCustom: true, active: false });
+      flash('ok', `Desain baru "${data.skin.name}" siap dicek! Tinjau pose diam & manjat sebelum ACC.`);
     } catch {
       setAiError('Tidak dapat terhubung ke server AI. Pastikan server berjalan dan coba lagi.');
     } finally {
@@ -606,33 +602,35 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   };
 
   const handleDiscardAiDraft = () => {
-    setAiPendingReview(false);
+    setAiDraft(null);
     setAiError(null);
   };
 
   const handlePublishSkin = async (publishToShop: boolean) => {
-    if (!draft.name.trim()) {
+    if (!aiDraft) return;
+    if (!aiDraft.name.trim()) {
       flash('err', 'Isi nama skin terlebih dahulu.');
       return;
     }
     setBusy(true);
     try {
       const slug =
-        draft.name
+        aiDraft.name
           .trim()
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '_')
           .replace(/^_+|_+$/g, '')
           .slice(0, 28) || 'skin';
       const uniqueId = `${slug}_${Date.now().toString(36).slice(-4)}`;
-      await saveCustomSkin({ ...draft, id: uniqueId, active: publishToShop });
-      setAiPendingReview(false);
+      await saveCustomSkin({ ...aiDraft, id: uniqueId, active: publishToShop });
+      const savedName = aiDraft.name;
+      setAiDraft(null);
       setAiPrompt('');
       flash(
         'ok',
         publishToShop
-          ? `Skin "${draft.name}" di-ACC & diterbitkan ke Toko!`
-          : `Skin "${draft.name}" di-ACC & disimpan di Gudang Eksklusif!`
+          ? `Skin "${savedName}" di-ACC & diterbitkan ke Toko!`
+          : `Skin "${savedName}" di-ACC & disimpan di Gudang Eksklusif!`
       );
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal menyimpan skin.');
@@ -675,6 +673,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     { id: 'season', label: 'Musim', icon: <Trophy className="h-3.5 w-3.5" />, ownerOnly: true },
     { id: 'ban', label: 'Ban', icon: <Ban className="h-3.5 w-3.5" /> },
     { id: 'titles', label: 'Gelar', icon: <Crown className="h-3.5 w-3.5" />, ownerOnly: true },
+    { id: 'stats', label: 'Edit', icon: <SlidersHorizontal className="h-3.5 w-3.5" />, ownerOnly: true },
     {
       id: 'cogm',
       label: 'Executive',
@@ -733,7 +732,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
         {/* Navigation Tabs */}
         <div
           className={`grid shrink-0 gap-1 border-b border-white/10 bg-[#120820] p-1.5 ${
-            isCoGmOnly ? 'grid-cols-3' : 'grid-cols-4 sm:grid-cols-8'
+            isCoGmOnly ? 'grid-cols-3' : 'grid-cols-5 sm:grid-cols-9'
           }`}
         >
           {tabs.map((t) => (
@@ -836,31 +835,6 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-sky-400/30 bg-[#1a1838] p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-pixel text-[9px] text-sky-300">TEMA SALJU NATAL</span>
-                  <span className="text-[10px] text-sky-200">
-                    {eventsConfig.snowEnabled ? 'AKTIF' : 'MATI'}
-                  </span>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    disabled={busy}
-                    onClick={() => void handleToggleSnow(true)}
-                    className="flex-1 rounded-lg bg-sky-500 py-1.5 font-bold text-[#0c1a2e]"
-                  >
-                    Hidupkan Salju
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => void handleToggleSnow(false)}
-                    className="flex-1 rounded-lg border border-white/20 bg-white/10 py-1.5 font-bold"
-                  >
-                    Matikan
-                  </button>
-                </div>
-              </div>
-
               <div className="rounded-xl border border-cyan-400/35 bg-[#151e36] p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-pixel text-[9px] text-cyan-300">👻 EVENT SOUL</span>
@@ -898,9 +872,28 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
               </div>
 
               <div className="rounded-xl border border-emerald-400/30 bg-[#16232e] p-3 space-y-2">
-                <span className="font-pixel text-[9px] text-emerald-300">
-                  EVENT MUSIMAN (NO-CODE)
-                </span>
+                {(() => {
+                  const activeSeasonal = getEffectiveSeasonalEvent(eventsConfig, Date.now());
+                  return (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-pixel text-[9px] text-emerald-300">
+                        EVENT MUSIMAN
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold ${
+                          activeSeasonal.active ? 'text-emerald-200' : 'text-white/50'
+                        }`}
+                      >
+                        {activeSeasonal.active
+                          ? `AKTIF: ${activeSeasonal.title}`
+                          : 'MATI'}
+                      </span>
+                    </div>
+                  );
+                })()}
+                <p className="text-[10px] text-emerald-100/75">
+                  Pilih satu tema: Salju Natal (pohon natal &amp; kado), Lebaran (pohon kurma, unta &amp; ketupat), Imlek (lampion), Merdeka 17 Agt (bendera umbul-umbul), atau Lentera Emas.
+                </p>
                 <select
                   value={seasonalTheme}
                   onChange={(e) => {
@@ -947,6 +940,50 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     Tutup
                   </button>
                 </div>
+                {!isCoGmOnly && (
+                  <div className="mt-2 rounded-lg border border-sky-400/30 bg-[#101c28] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="font-bold text-sky-200">
+                        ❄ Reset Keping Salju Semua Pemain
+                      </span>
+                      <span className="font-mono text-sky-300/80">
+                        Periode #{Math.max(0, Math.floor(Number(eventsConfig.snowResetEpoch ?? 0)) || 0)}
+                      </span>
+                    </div>
+                    <p className="text-[10px] leading-relaxed text-sky-100/70">
+                      Pakai saat event salju selesai. Semua pemain (yang online maupun baru login lagi) otomatis mulai dari 0 di event salju berikutnya.
+                    </p>
+                    {!confirmResetSnow ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmResetSnow(true)}
+                        className="w-full rounded-lg border border-sky-400/45 bg-sky-950/60 py-1.5 text-[10px] font-bold text-sky-200 transition hover:bg-sky-900/60"
+                      >
+                        Reset Keping Salju (0)
+                      </button>
+                    ) : (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleResetAllSnowflakes()}
+                          className="flex-1 rounded-lg bg-rose-500 py-1.5 text-[10px] font-bold text-white"
+                        >
+                          Ya, Reset ke 0
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmResetSnow(false)}
+                          className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-[10px] font-bold text-white/80"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="rounded-xl border border-amber-400/35 bg-[#23192e] p-3 space-y-2">
@@ -1204,16 +1241,137 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     })}
                   </div>
                 </div>
+                <div className="rounded-xl border border-[#74c0fc]/40 bg-[#1a1830] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Users className="h-3.5 w-3.5 text-[#74c0fc]" />
+                      <span className="font-pixel text-[9px] text-[#d0ebff]">
+                        PEMAIN BOT (RAMAIKAN GAME)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setBotEnabled((prev) => !prev)}
+                      className={`cursor-pointer rounded-md border px-2.5 py-1 text-[9px] font-bold transition ${
+                        botEnabled
+                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                          : 'border-white/20 bg-[#120820] text-[#b8a5cc]'
+                      }`}
+                    >
+                      {botEnabled ? 'BOT: ON' : 'BOT: OFF'}
+                    </button>
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-[#cbb6e2]">
+                    Merotasi 211 pemain dengan gaya nama acak &amp; natural di 4 papan skor (Kilat, Bayangan, Level naik pelan hingga Lv.25, &amp; Trofi) plus 14 guild bervariasi (Lv.5–10). Skor musim naik stabil (tidak pernah turun mid-season), skin ikut berganti sesekali, dan di <strong className="text-[#ffe066]">Duel Kembar</strong> waktu tunggu acak 5–15 detik dengan skill sesuai tier. Pemain asli selalu diutamakan!
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <label htmlFor="gm-bot-count" className="text-[10px] font-bold text-[#d0ebff] whitespace-nowrap">
+                      Slot aktif: <span className="font-pixel text-[#ffd43b]">{botCount}</span> / {MAX_BOT_COUNT}
+                    </label>
+                    <input
+                      id="gm-bot-count"
+                      type="range"
+                      min={1}
+                      max={MAX_BOT_COUNT}
+                      value={Math.max(1, botCount)}
+                      onChange={(e) => setBotCount(clampBotCount(e.target.value))}
+                      className="flex-1 accent-[#74c0fc]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const nextCfg = {
+                            enabled: botEnabled,
+                            count: botEnabled ? Math.max(1, clampBotCount(botCount)) : clampBotCount(botCount),
+                          };
+                          await updateGlobalEvents({
+                            ...eventsConfig,
+                            botConfig: nextCfg,
+                          });
+                          flash(
+                            'ok',
+                            nextCfg.enabled
+                              ? `Pemain Bot AKTIF (${nextCfg.count} bot di papan skor & Duel Kembar).`
+                              : 'Pemain Bot DIMATIKAN (semua bot hilang dari papan skor).'
+                          );
+                        } catch (e) {
+                          flash(
+                            'err',
+                            e instanceof Error ? e.message : 'Gagal menyimpan pengaturan bot.'
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="pixel-btn font-pixel flex-1 cursor-pointer bg-[#1c7ed6] py-2 text-[9px] text-white"
+                    >
+                      SIMPAN PENGATURAN BOT
+                    </button>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-400/35 bg-[#122624] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+                      <span className="font-pixel text-[9px] text-emerald-200">
+                        FITUR BIO SHINOBI
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        const nextVal = !eventsConfig.bioEnabled;
+                        try {
+                          await updateGlobalEvents({
+                            ...eventsConfig,
+                            bioEnabled: nextVal,
+                          });
+                          flash(
+                            'ok',
+                            nextVal
+                              ? 'Bio Shinobi DIAKTIFKAN untuk semua pemain.'
+                              : 'Bio Shinobi DIMATIKAN (hanya tampil di akun GM Utama).'
+                          );
+                        } catch (e) {
+                          flash(
+                            'err',
+                            e instanceof Error ? e.message : 'Gagal mengubah status bio.'
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className={`cursor-pointer rounded-md border px-2.5 py-1 text-[9px] font-bold transition ${
+                        eventsConfig.bioEnabled
+                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200'
+                          : 'border-white/20 bg-[#120820] text-[#b8a5cc]'
+                      }`}
+                    >
+                      {eventsConfig.bioEnabled ? 'BIO: ON' : 'BIO: OFF'}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-[#b2e2da]">
+                    Saat OFF, kolom Bio disembunyikan dari semua pemain biasa dan hanya tampil di akun Game Master Utama.
+                  </p>
+                </div>
                 </>
               ) : (
                 <div className="rounded-xl border border-indigo-400/20 bg-[#18122b] px-3 py-2 text-[10px] text-[#b8a5cc]">
-                  🔒 Pengaturan musik latar global (BGM) &amp; tampilan papan skor GM khusus untuk Game Master Utama.
+                  🔒 Pengaturan musik latar global (BGM), tampilan papan skor GM, &amp; pemain bot khusus untuk Game Master Utama.
                 </div>
               )}
             </>
           )}
 
-          {/* TAB 2: AI SKIN GENERATOR & KONFIRMASI ACC */}
+          {/* TAB 2: PURE AI PIXEL-ART SKIN GENERATOR & KONFIRMASI ACC */}
           {tab === 'skins' && (
             <div className="space-y-3">
               {/* AI Prompt Card */}
@@ -1231,17 +1389,18 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                 </div>
 
                 <p className="text-[10px] leading-relaxed text-[#d9c7f0]">
-                  Tulis tema skin yang diinginkan. AI akan menyusun warna, topi/topeng, sayap/syal,
-                  dan aura memakai rig asli game sehingga tangan &amp; kaki tetap{' '}
-                  <strong>memegang pohon dengan rapi</strong>.
+                  Deskripsikan karakter apapun (helm, motif loreng, rompi, senjata punggung, robot,
+                  bajak laut, astronot, hewan, dll). AI akan menggambar{' '}
+                  <strong>pixel-art baru dari nol</strong> di atas rangka karakter agar tangan &amp;
+                  kaki tetap <strong>memegang pohon dengan rapi</strong>.
                 </p>
 
                 <div className="flex flex-wrap gap-1.5">
                   {[
-                    'Naga Api Emas',
-                    'Kitsune Salju',
-                    'Malaikat Bulan',
-                    'Viper Neon',
+                    'Tentara Loreng dengan helm & ransel radio',
+                    'Robot Mecha Biru dengan visor neon & jetpack',
+                    'Bajak Laut Topi Besar dengan jubah merah',
+                    'Astronot Bulan putih dengan kubah kaca & tangki oksigen',
                   ].map((idea) => (
                     <button
                       key={idea}
@@ -1250,7 +1409,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                       onClick={() => setAiPrompt(idea)}
                       className="rounded-md border border-[#ffd43b]/35 bg-[#351b5a] px-2 py-1 text-[10px] font-bold text-[#ffe066] hover:bg-[#462575] cursor-pointer disabled:opacity-50"
                     >
-                      {idea}
+                      {idea.split(' dengan ')[0]}
                     </button>
                   ))}
                 </div>
@@ -1260,7 +1419,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     value={aiPrompt}
                     onChange={(e) => setAiPrompt(e.target.value.slice(0, 300))}
                     rows={2}
-                    placeholder="Contoh: Ninja naga emas berapi dengan mahkota raja, sayap phoenix merah, harga 15000 QRIS..."
+                    placeholder="Contoh: Tentara loreng hijau tua dengan helm tempur, kacamata taktis, rompi kantong peluru, ransel radio berantena, harga 15000 QRIS..."
                     className="w-full resize-none rounded-lg border border-white/15 bg-[#120820] px-2.5 py-2 text-xs text-white placeholder:text-white/35 focus:border-[#ffd43b]/60 focus:outline-none"
                   />
                   <div className="flex items-center justify-between text-[9px] text-[#b9a3d6]">
@@ -1284,7 +1443,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                   {aiGenerating ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>MERANCANG SKIN AI...</span>
+                      <span>MENGGAMBAR PIXEL ART AI...</span>
                     </>
                   ) : (
                     <>
@@ -1295,258 +1454,145 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                 </button>
               </div>
 
-              {/* Dual-Pose Preview & ACC Review Card */}
-              <div
-                className={`space-y-2.5 rounded-xl border p-3 transition-colors ${
-                  aiPendingReview
-                    ? 'border-emerald-400/70 bg-[#172336] shadow-lg shadow-emerald-950/40'
-                    : 'border-[#ffd43b]/30 bg-[#221138]'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="font-pixel text-[9px] text-[#fff9db]">
-                    {aiPendingReview ? 'KONFIRMASI SKIN AI (ACC)' : 'PRATINJAU DRAFT SKIN'}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {aiPendingReview && (
-                      <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
-                        MENUNGGU ACC
+              {/* Dual-Pose Preview & ACC Review Card (only shown after AI draws a bespoke skin) */}
+              {aiDraft && (() => {
+                const pa = aiDraft.pixelArt;
+                const totalRects = pa
+                  ? pa.backOps.length +
+                    pa.headOps.length +
+                    pa.faceOps.length +
+                    pa.torsoOps.length +
+                    pa.legOps.length
+                  : 0;
+                return (
+                  <div className="space-y-2.5 rounded-xl border border-emerald-400/70 bg-[#172336] p-3 shadow-lg shadow-emerald-950/40">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-pixel text-[9px] text-[#fff9db]">
+                        KONFIRMASI SKIN AI (ACC)
                       </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowManualTune((v) => !v)}
-                      className="flex items-center gap-1 rounded-md border border-white/20 bg-white/5 px-2 py-0.5 text-[10px] font-bold text-[#e5dbff] hover:bg-white/10 cursor-pointer"
-                    >
-                      <SlidersHorizontal className="h-3 w-3" />
-                      <span>{showManualTune ? 'Tutup Detail' : 'Ubah Detail'}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <LiveDraftSkinPreview draft={draft} />
-
-                <div className="space-y-1.5">
-                  <input
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    placeholder="Nama Skin"
-                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-xs font-bold text-[#fff9db]"
-                  />
-                  <input
-                    value={draft.description}
-                    onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                    placeholder="Deskripsi singkat skin"
-                    className="w-full rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-[11px] text-[#e5dbff]"
-                  />
-                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                    <select
-                      value={draft.rarity}
-                      onChange={(e) => {
-                        const r = e.target.value as SkinRarity;
-                        setDraft({
-                          ...draft,
-                          rarity: r,
-                          rarityLabel: RARITY_META[r].label,
-                          rarityColor: RARITY_META[r].color,
-                        });
-                      }}
-                      className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
-                    >
-                      <option value="rare">Langka</option>
-                      <option value="epic">Epic · Event</option>
-                      <option value="legend">Legend</option>
-                    </select>
-                    <input
-                      value={draft.yearBadge || ''}
-                      onChange={(e) => setDraft({ ...draft, yearBadge: e.target.value })}
-                      placeholder="2026"
-                      maxLength={6}
-                      className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
-                    />
-                    <select
-                      value={draft.currency}
-                      onChange={(e) =>
-                        setDraft({ ...draft, currency: e.target.value as SkinCurrency })
-                      }
-                      className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
-                    >
-                      {(
-                        ['idr', 'coins', 'crystals', 'snowflakes', 'souls', 'event_tokens'] as SkinCurrency[]
-                      ).map((c) => (
-                        <option key={c} value={c}>
-                          {CURRENCY_LABELS[c]}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      min={0}
-                      value={draft.price}
-                      onChange={(e) =>
-                        setDraft({ ...draft, price: Math.max(0, Number(e.target.value) || 0) })
-                      }
-                      className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
-                    />
-                  </div>
-                </div>
-
-                {/* Expandable fine-tune controls */}
-                {showManualTune && (
-                  <div className="space-y-2 border-t border-white/10 pt-2">
-                    <div className="flex flex-wrap gap-1.5">
-                      {SKIN_PRESETS.map((p) => (
-                        <button
-                          key={p.key}
-                          type="button"
-                          onClick={() => applyPreset(p.key)}
-                          className="rounded-md border border-[#ffd43b]/30 bg-[#2a1746] px-2 py-0.5 text-[9px] font-bold text-[#ffe066] hover:bg-[#3a2161] cursor-pointer"
-                        >
-                          {p.label}
-                        </button>
-                      ))}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {pa && (
+                          <span className="rounded bg-indigo-500/30 px-1.5 py-0.5 text-[9px] font-bold text-indigo-200 uppercase">
+                            {pa.pattern !== 'none' ? `POLA ${pa.pattern}` : 'CUSTOM'} · {totalRects} PIXEL
+                          </span>
+                        )}
+                        <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                          MENUNGGU ACC
+                        </span>
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 rounded-lg border border-white/10 bg-[#1a0d2e] p-2.5">
-                      <label className="space-y-1">
-                        <span className="text-[10px] text-[#cbb6e2]">Topi / Kepala</span>
+
+                    <LiveDraftSkinPreview draft={aiDraft} />
+
+                    <div className="space-y-1.5">
+                      <input
+                        value={aiDraft.name}
+                        onChange={(e) => setAiDraft({ ...aiDraft, name: e.target.value })}
+                        placeholder="Nama Skin"
+                        className="w-full rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-xs font-bold text-[#fff9db]"
+                      />
+                      <input
+                        value={aiDraft.description}
+                        onChange={(e) => setAiDraft({ ...aiDraft, description: e.target.value })}
+                        placeholder="Deskripsi singkat skin"
+                        className="w-full rounded-lg border border-white/15 bg-[#120820] px-2.5 py-1.5 text-[11px] text-[#e5dbff]"
+                      />
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                         <select
-                          value={draft.parts?.headgear || 'none'}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              parts: { ...draft.parts!, headgear: e.target.value as SkinHeadgearId },
-                            })
-                          }
-                          className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                          value={aiDraft.rarity}
+                          onChange={(e) => {
+                            const r = e.target.value as SkinRarity;
+                            setAiDraft({
+                              ...aiDraft,
+                              rarity: r,
+                              rarityLabel: RARITY_META[r].label,
+                              rarityColor: RARITY_META[r].color,
+                            });
+                          }}
+                          className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
                         >
-                          {HEADGEAR_OPTIONS.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.label}
+                          <option value="rare">Langka</option>
+                          <option value="epic">Epic · Event</option>
+                          <option value="legend">Legend</option>
+                        </select>
+                        <input
+                          value={aiDraft.yearBadge || ''}
+                          onChange={(e) => setAiDraft({ ...aiDraft, yearBadge: e.target.value })}
+                          placeholder="2026"
+                          maxLength={6}
+                          className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                        />
+                        <select
+                          value={aiDraft.currency}
+                          onChange={(e) =>
+                            setAiDraft({ ...aiDraft, currency: e.target.value as SkinCurrency })
+                          }
+                          className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                        >
+                          {(
+                            ['idr', 'coins', 'crystals', 'snowflakes', 'souls', 'event_tokens'] as SkinCurrency[]
+                          ).map((c) => (
+                            <option key={c} value={c}>
+                              {CURRENCY_LABELS[c]}
                             </option>
                           ))}
                         </select>
-                      </label>
-                      <label className="space-y-1">
-                        <span className="text-[10px] text-[#cbb6e2]">Wajah / Topeng</span>
-                        <select
-                          value={draft.parts?.face || 'classic'}
+                        <input
+                          type="number"
+                          min={0}
+                          value={aiDraft.price}
                           onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              parts: { ...draft.parts!, face: e.target.value as SkinFaceId },
+                            setAiDraft({
+                              ...aiDraft,
+                              price: Math.max(0, Number(e.target.value) || 0),
                             })
                           }
-                          className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
-                        >
-                          {FACE_OPTIONS.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="space-y-1">
-                        <span className="text-[10px] text-[#cbb6e2]">Punggung / Syal</span>
-                        <select
-                          value={draft.parts?.scarf || 'long'}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              parts: { ...draft.parts!, scarf: e.target.value as SkinScarfId },
-                            })
-                          }
-                          className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
-                        >
-                          {SCARF_OPTIONS.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="space-y-1">
-                        <span className="text-[10px] text-[#cbb6e2]">Aura / Partikel</span>
-                        <select
-                          value={draft.parts?.aura || 'none'}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              parts: { ...draft.parts!, aura: e.target.value as SkinAuraId },
-                            })
-                          }
-                          className="w-full rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
-                        >
-                          {AURA_OPTIONS.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          className="rounded-lg border border-white/15 bg-[#120820] px-2 py-1 text-[11px]"
+                        />
+                      </div>
                     </div>
-                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-white/10 bg-[#1a0d2e] p-2.5">
-                      {(
-                        [
-                          ['suitMid', 'Baju'],
-                          ['suitDark', 'Bayangan'],
-                          ['suitRim', 'Sorotan'],
-                          ['band', 'Ikat'],
-                          ['scarfA', 'Syal 1'],
-                          ['scarfB', 'Syal 2'],
-                        ] as Array<[keyof NinjaSkinDef['palette'], string]>
-                      ).map(([k, label]) => (
-                        <label key={k} className="flex items-center justify-between gap-1 text-[10px]">
-                          <span className="text-[#cbb6e2]">{label}</span>
-                          <input
-                            type="color"
-                            value={draft.palette[k]}
-                            onChange={(e) =>
-                              setDraft({
-                                ...draft,
-                                palette: { ...draft.palette, [k]: e.target.value },
-                              })
-                            }
-                            className="h-6 w-8 cursor-pointer rounded border border-white/20 bg-transparent"
-                          />
-                        </label>
-                      ))}
+
+                    {/* ACC Action Buttons */}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <button
+                        type="button"
+                        disabled={busy || aiGenerating}
+                        onClick={handleDiscardAiDraft}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-400/40 bg-red-950/50 py-2.5 font-pixel text-[8px] text-red-200 hover:bg-red-900/60 cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>BATAL</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || aiGenerating}
+                        onClick={() => void handlePublishSkin(false)}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#d0bfff]/45 bg-[#2a1746] py-2.5 font-pixel text-[8px] text-[#e5dbff] hover:bg-[#3a2161] cursor-pointer disabled:opacity-50"
+                      >
+                        <Shield className="h-3.5 w-3.5" />
+                        <span>ACC → GUDANG</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || aiGenerating}
+                        onClick={() => void handlePublishSkin(true)}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-400 py-2.5 font-pixel text-[8px] text-[#091c18] shadow-lg cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>ACC → RILIS TOKO</span>
+                      </button>
                     </div>
                   </div>
-                )}
+                );
+              })()}
 
-                {/* ACC Action Buttons */}
-                <div className={`grid grid-cols-1 gap-2 ${aiPendingReview ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-                  {aiPendingReview && (
-                    <button
-                      type="button"
-                      disabled={busy || aiGenerating}
-                      onClick={handleDiscardAiDraft}
-                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-400/40 bg-red-950/50 py-2.5 font-pixel text-[8px] text-red-200 hover:bg-red-900/60 cursor-pointer disabled:opacity-50"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>BATAL</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy || aiGenerating}
-                    onClick={() => void handlePublishSkin(false)}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#d0bfff]/45 bg-[#2a1746] py-2.5 font-pixel text-[8px] text-[#e5dbff] hover:bg-[#3a2161] cursor-pointer disabled:opacity-50"
-                  >
-                    <Shield className="h-3.5 w-3.5" />
-                    <span>ACC → GUDANG</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || aiGenerating}
-                    onClick={() => void handlePublishSkin(true)}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-400 py-2.5 font-pixel text-[8px] text-[#091c18] shadow-lg cursor-pointer disabled:opacity-50"
-                  >
-                    <Check className="h-3.5 w-3.5" />
-                    <span>ACC → RILIS TOKO</span>
-                  </button>
+              {!aiDraft && (
+                <div className="rounded-xl border border-dashed border-white/15 bg-[#1a0d2e]/60 px-3 py-4 text-center text-[10px] leading-relaxed text-[#cbb6e2]">
+                  Belum ada hasil AI. Tulis deskripsi di atas lalu klik{' '}
+                  <strong className="text-[#ffe066]">BUAT DENGAN AI</strong> untuk melihat
+                  karakter baru (pose diam &amp; manjat pohon) sebelum di-<strong>ACC</strong>.
                 </div>
-              </div>
+              )}
 
               <p className="text-[10px] leading-relaxed text-[#cbb6e2]">
                 Tip: Skin belum masuk ke toko sampai kamu klik <strong>ACC</strong>. Simpan ke{' '}
@@ -2874,6 +2920,269 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                       </button>
                     </div>
                   ))
+                )}
+              </div>
+            </div>
+          )}
+          {/* TAB 8: DIRECT STATS EDITOR (Owner GM Utama Only — No Firebase Console Needed!) */}
+          {tab === 'stats' && !isCoGmOnly && (
+            <div className="space-y-3">
+              {/* Player Stats Editor */}
+              <div className="rounded-xl border border-[#ffd43b]/40 bg-[#221138] p-3 space-y-2.5">
+                <div className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-4 w-4 text-[#ffd43b]" />
+                  <span className="font-pixel text-[9px] text-[#fff3bf]">
+                    ATUR STATS PEMAIN
+                  </span>
+                </div>
+                <p className="text-[10px] text-[#cbb6e2]">
+                  Ubah Trofi, Level, Skor Bayangan, dan Waktu Kilat Puncak langsung dari panel GM tanpa buka Firebase.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={editPlayerQuery}
+                    onChange={(e) => setEditPlayerQuery(e.target.value)}
+                    placeholder="ID Ninja pemain (cth: Kage_99)"
+                    className="min-w-0 flex-1 rounded-lg border border-[#ffd43b]/35 bg-[#120820] px-2.5 py-1.5 text-xs text-white placeholder:text-white/40"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const loaded = await gmLoadPlayerForEdit(editPlayerQuery);
+                        setEditPlayerData(loaded);
+                        setEditTrophies(String(loaded.trophies));
+                        setEditLevel(String(loaded.level));
+                        setEditClassicScore(loaded.classicScore !== null ? String(loaded.classicScore) : '');
+                        setEditRushSec(
+                          loaded.rushTimeMs !== null ? (loaded.rushTimeMs / 1000).toFixed(2) : ''
+                        );
+                        flash('ok', `Data ${loaded.username} dimuat!`);
+                      } catch (e) {
+                        setEditPlayerData(null);
+                        flash('err', e instanceof Error ? e.message : 'Gagal memuat pemain.');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="shrink-0 cursor-pointer rounded-lg bg-[#ffd43b] px-3 py-1.5 text-[11px] font-bold text-[#1a0b24]"
+                  >
+                    Cari
+                  </button>
+                </div>
+
+                {editPlayerData && (
+                  <div className="space-y-2 rounded-lg border border-white/15 bg-[#140a24] p-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-[#fff3bf]">{editPlayerData.username}</span>
+                      <span className="text-[9px] text-[#b8a5cc] truncate max-w-[140px]">
+                        UID: {editPlayerData.uid.slice(0, 10)}...
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-[10px]">
+                      <label className="space-y-0.5">
+                        <span className="text-[#ffd43b]">Trofi Duel</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          value={editTrophies}
+                          onChange={(e) => setEditTrophies(e.target.value)}
+                          className="w-full rounded border border-white/20 bg-[#0d0718] px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[#63e6be]">Level Akun</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={1000}
+                          value={editLevel}
+                          onChange={(e) => setEditLevel(e.target.value)}
+                          className="w-full rounded border border-white/20 bg-[#0d0718] px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[#ff8787]">Skor Bayangan (kosong = skip)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={500000}
+                          placeholder="mis. 4500"
+                          value={editClassicScore}
+                          onChange={(e) => setEditClassicScore(e.target.value)}
+                          className="w-full rounded border border-white/20 bg-[#0d0718] px-2 py-1 text-xs text-white placeholder:text-white/30"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[#74c0fc]">Kilat Puncak (detik)</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min={1}
+                          max={600}
+                          placeholder="mis. 15.25"
+                          value={editRushSec}
+                          onChange={(e) => setEditRushSec(e.target.value)}
+                          className="w-full rounded border border-white/20 bg-[#0d0718] px-2 py-1 text-xs text-white placeholder:text-white/30"
+                        />
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const classicVal = editClassicScore.trim()
+                            ? Math.floor(Number(editClassicScore))
+                            : null;
+                          const rushVal = editRushSec.trim()
+                            ? Math.round(Number(editRushSec) * 1000)
+                            : null;
+                          await gmUpdatePlayerStats({
+                            uid: editPlayerData.uid,
+                            username: editPlayerData.username,
+                            trophies: Number(editTrophies) || 0,
+                            level: Number(editLevel) || 1,
+                            classicScore: classicVal && classicVal > 0 ? classicVal : null,
+                            rushTimeMs: rushVal && rushVal > 0 ? rushVal : null,
+                            isGameMaster: editPlayerData.isGameMaster,
+                            specialTitle: editPlayerData.specialTitle,
+                          });
+                          flash('ok', `Stats ${editPlayerData.username} berhasil disimpan!`);
+                        } catch (e) {
+                          flash('err', e instanceof Error ? e.message : 'Gagal menyimpan stats pemain.');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="pixel-btn font-pixel w-full cursor-pointer bg-[#2b8a3e] py-2 text-[9px] text-white"
+                    >
+                      SIMPAN STATS PEMAIN
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Guild Stats Editor */}
+              <div className="rounded-xl border border-[#63e6be]/40 bg-[#122624] p-3 space-y-2.5">
+                <div className="flex items-center gap-1.5">
+                  <Shield className="h-4 w-4 text-[#63e6be]" />
+                  <span className="font-pixel text-[9px] text-[#96f2d7]">
+                    ATUR LEVEL GUILD
+                  </span>
+                </div>
+                <p className="text-[10px] text-[#b2e2da]">
+                  Cari guild asli berdasarkan nama atau tag 5 karakter, lalu atur Level (EXP otomatis disesuaikan), Menang, dan Kalah.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={editGuildQuery}
+                    onChange={(e) => setEditGuildQuery(e.target.value)}
+                    placeholder="Nama atau tag guild (cth: K87JH)"
+                    className="min-w-0 flex-1 rounded-lg border border-[#63e6be]/35 bg-[#0c1a19] px-2.5 py-1.5 text-xs text-white placeholder:text-white/40"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const found = await gmFindGuildForEdit(editGuildQuery);
+                        setEditGuildData(found);
+                        setEditGuildLevel(String(found.level));
+                        setEditGuildWins(String(found.wins));
+                        setEditGuildLosses(String(found.losses));
+                        flash('ok', `Guild ${found.name} (#${found.tag}) dimuat!`);
+                      } catch (e) {
+                        setEditGuildData(null);
+                        flash('err', e instanceof Error ? e.message : 'Gagal memuat guild.');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="shrink-0 cursor-pointer rounded-lg bg-[#63e6be] px-3 py-1.5 text-[11px] font-bold text-[#09211d]"
+                  >
+                    Cari
+                  </button>
+                </div>
+
+                {editGuildData && (
+                  <div className="space-y-2 rounded-lg border border-white/15 bg-[#0a1716] p-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-[#96f2d7]">
+                        {editGuildData.name} <span className="text-[#ffd43b]">#{editGuildData.tag}</span>
+                      </span>
+                      <span className="text-[10px] text-[#b2e2da]">
+                        {editGuildData.memberCount}/25 anggota
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-[10px]">
+                      <label className="space-y-0.5">
+                        <span className="text-[#ffd43b]">Level</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={editGuildLevel}
+                          onChange={(e) => setEditGuildLevel(e.target.value)}
+                          className="w-full rounded border border-white/20 bg-[#06100f] px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-emerald-300">Menang</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000}
+                          value={editGuildWins}
+                          onChange={(e) => setEditGuildWins(e.target.value)}
+                          className="w-full rounded border border-white/20 bg-[#06100f] px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-red-300">Kalah</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000}
+                          value={editGuildLosses}
+                          onChange={(e) => setEditGuildLosses(e.target.value)}
+                          className="w-full rounded border border-white/20 bg-[#06100f] px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const saved = await gmUpdateGuildStats({
+                            guildId: editGuildData.guildId,
+                            level: Number(editGuildLevel) || 1,
+                            wins: Number(editGuildWins) || 0,
+                            losses: Number(editGuildLosses) || 0,
+                          });
+                          setEditGuildData((prev) => (prev ? { ...prev, ...saved } : prev));
+                          flash(
+                            'ok',
+                            `Guild ${editGuildData.name} diatur ke Lv.${saved.level} (${saved.exp.toLocaleString('id-ID')} EXP)!`
+                          );
+                        } catch (e) {
+                          flash('err', e instanceof Error ? e.message : 'Gagal menyimpan stats guild.');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="pixel-btn font-pixel w-full cursor-pointer bg-[#0ca678] py-2 text-[9px] text-white"
+                    >
+                      SIMPAN STATS GUILD
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

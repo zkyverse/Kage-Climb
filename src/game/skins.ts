@@ -1,3 +1,5 @@
+import type { CustomPixelArtSpec } from './skinBlueprint';
+
 export type BuiltinSkinId =
   | 'default'
   | 'ranting'
@@ -131,6 +133,7 @@ export interface NinjaSkinDef {
   specialFeature?: 'antlers' | 'dragon' | 'celestial' | 'gm_avatar' | 'panda_gemoy';
   limitedOffer?: boolean;
   parts?: SkinParts;
+  pixelArt?: CustomPixelArtSpec;
   palette: NinjaSkinPalette;
   isCustom?: boolean;
   gmOnly?: boolean;

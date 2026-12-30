@@ -889,9 +889,10 @@ export class KageClimbEngine {
       drawTrunkSegment(octx, centerX, segY, TRUNK_W, SEG_H, seg.barkVariant, palette, seg.index);
     }
 
-    // Full-width lush forest floor, roots, stone lantern & mini torii
+    // Full-width lush forest floor, roots, and seasonal ground landmarks
+    const activeTheme = this.seasonalTheme !== 'none' ? this.seasonalTheme : this.snowActive ? 'snow' : 'none';
     const baseScreenY = Math.round(PLAYER_SCREEN_Y + this.scrollY + SEG_H / 2);
-    drawForestGround(octx, w, h, centerX, baseScreenY, TRUNK_W, palette, this.animTime);
+    drawForestGround(octx, w, h, centerX, baseScreenY, TRUNK_W, palette, this.animTime, activeTheme);
 
     // 4. Draw branches & gold shuriken coins
     for (const seg of this.state.segments) {
@@ -910,7 +911,8 @@ export class KageClimbEngine {
           seg.branchStyle,
           palette,
           this.animTime,
-          isNextHazard ? 1 : 0
+          isNextHazard ? 1 : 0,
+          activeTheme
         );
       }
 
@@ -984,12 +986,14 @@ export class KageClimbEngine {
       octx.restore();
     }
 
-    // 6. Flowing skin-matched scarf ribbon behind ninja
-    for (let i = this.scarf.length - 1; i >= 1; i--) {
-      const node = this.scarf[i];
-      const sz = i < 3 ? 4 : i < 5 ? 3 : 2;
-      octx.fillStyle = i % 2 === 0 ? skinDef.palette.scarfA : skinDef.palette.scarfB;
-      octx.fillRect(Math.round(node.x - sz / 2), Math.round(node.y - sz / 2), sz, sz);
+    // 6. Flowing skin-matched scarf ribbon behind ninja (disabled for non-scarf AI themes like soldiers/robots)
+    if (skinDef.pixelArt?.useScarf !== false) {
+      for (let i = this.scarf.length - 1; i >= 1; i--) {
+        const node = this.scarf[i];
+        const sz = i < 3 ? 4 : i < 5 ? 3 : 2;
+        octx.fillStyle = i % 2 === 0 ? skinDef.palette.scarfA : skinDef.palette.scarfB;
+        octx.fillRect(Math.round(node.x - sz / 2), Math.round(node.y - sz / 2), sz, sz);
+      }
     }
 
     // 7. Player ninja sprite (stands upright in lobby; grips tree once playing)

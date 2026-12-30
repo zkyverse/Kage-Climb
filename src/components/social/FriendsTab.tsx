@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getBotOnlineCount } from '../../game/bots';
+import { GlobalEventsConfig } from '../../game/events';
 import {
   PresenceEntry,
   formatLastSeen,
@@ -24,12 +26,14 @@ import { StyledNickname } from '../StyledNickname';
 
 interface FriendsTabProps {
   profile: PlayerProfile;
+  eventsConfig?: GlobalEventsConfig;
   unreadByPair?: Record<string, number>;
   onInspectPlayer?: (target: { uid?: string; ninjaId?: string }) => void;
 }
 
 export const FriendsTab: React.FC<FriendsTabProps> = ({
   profile,
+  eventsConfig,
   unreadByPair = {},
   onInspectPlayer,
 }) => {
@@ -68,7 +72,7 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
     };
   }, [profile.uid]);
 
-  const onlineCount = useMemo(() => {
+  const realOnlineCount = useMemo(() => {
     let count = 0;
     for (const entry of Object.values(presenceMap)) {
       if (isPlayerOnline(entry.lastSeenAtMs, nowMs, entry.isOnline)) count++;
@@ -76,7 +80,16 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
     return Math.max(1, count); // Current viewer is online
   }, [presenceMap, nowMs]);
 
-  const totalCountDisplay = Math.max(totalPlayers, onlineCount);
+  const botOnlineCount = useMemo(
+    () => getBotOnlineCount(eventsConfig?.botConfig, nowMs),
+    [eventsConfig?.botConfig, nowMs]
+  );
+
+  // GM Utama always sees exact real online count; other accounts see lively real + bot count
+  const displayedOnlineCount = profile.isGameMaster
+    ? realOnlineCount
+    : realOnlineCount + botOnlineCount;
+  const totalCountDisplay = Math.max(totalPlayers, realOnlineCount);
 
   useEffect(() => {
     if (!activeFriend) {
@@ -317,7 +330,12 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-1.5 border border-[#3b242e] bg-[#160f24] px-2.5 py-1.5 text-[10px] font-bold">
           <span className="flex items-center gap-1.5 text-[#69db7c]">
             <span className="inline-block h-2 w-2 rounded-full bg-[#69db7c]" />
-            Kage Online: {onlineCount}
+            Kage Online: {displayedOnlineCount}
+            {profile.isGameMaster && botOnlineCount > 0 && (
+              <span className="text-[9px] font-normal text-[#74c0fc]">
+                (Asli · Bot +{botOnlineCount})
+              </span>
+            )}
           </span>
           {profile.isGameMaster && (
             <span className="text-[#ffd43b]">

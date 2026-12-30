@@ -2,6 +2,7 @@ import { BiomeId, BranchStyle, Side } from './types';
 import { NinjaSkinId, SkinAuraId, SkinFaceId, SkinHeadgearId, SkinParts, SkinScarfId, getNinjaSkin } from './skins';
 import type { SeasonalThemeId } from './events';
 import { EmoteId, getEmoteDef } from './emotes';
+import type { PixelRect, SurfacePatternId } from './skinBlueprint';
 
 export interface BiomePalette {
   skyTop: string;
@@ -113,7 +114,217 @@ function px(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
 }
 
 /**
- * Draws the grounded full-width forest floor, mossy tree roots, and a retro stone lantern (toro).
+ * Draws a crisp pixel-art ketupat ornament hanging by a thin cord.
+ */
+function drawHangingKetupat(ctx: CanvasRenderingContext2D, cx: number, topY: number, cordH: number, sway: number): void {
+  const x = Math.round(cx);
+  const y = Math.round(topY);
+  // Thin hanging cord
+  px(ctx, x, y, 1, cordH, '#1f2933');
+  const ky = y + cordH;
+  const kx = x + sway;
+  // Dark outline diamond
+  px(ctx, kx - 2, ky, 5, 1, '#0b2e1e');
+  px(ctx, kx - 3, ky + 1, 7, 5, '#0b2e1e');
+  px(ctx, kx - 2, ky + 6, 5, 1, '#0b2e1e');
+  px(ctx, kx, ky - 1, 1, 9, '#0b2e1e');
+  // Woven emerald & golden-yellow janur pattern
+  px(ctx, kx - 2, ky + 1, 5, 5, '#20c997');
+  px(ctx, kx - 1, ky + 2, 3, 3, '#ffd43b');
+  px(ctx, kx, ky + 2, 1, 3, '#63e6be');
+  px(ctx, kx - 1, ky + 3, 3, 1, '#63e6be');
+  // Twin hanging ribbon tails
+  px(ctx, kx - 1, ky + 7, 1, 3, '#20c997');
+  px(ctx, kx + 1, ky + 7, 1, 2, '#ffd43b');
+}
+
+/**
+ * Draws a compact pixel-art crimson/gold Chinese lantern (lampion).
+ */
+function drawPixelLantern(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  variant: 'red' | 'gold',
+  flicker: boolean
+): void {
+  const x = Math.round(cx);
+  const y = Math.round(topY);
+  const glowColor =
+    variant === 'red'
+      ? flicker
+        ? 'rgba(255, 110, 70, 0.22)'
+        : 'rgba(255, 80, 60, 0.14)'
+      : flicker
+        ? 'rgba(255, 220, 100, 0.24)'
+        : 'rgba(255, 190, 70, 0.15)';
+  ctx.fillStyle = glowColor;
+  ctx.fillRect(x - 10, y - 2, 20, 20);
+
+  // Top cap
+  px(ctx, x - 3, y, 6, 2, '#3d1c0c');
+  px(ctx, x - 2, y + 1, 4, 1, '#ffd43b');
+  // Body
+  if (variant === 'red') {
+    px(ctx, x - 6, y + 2, 12, 10, '#8f1d1d');
+    px(ctx, x - 5, y + 3, 10, 8, '#e03131');
+    px(ctx, x - 3, y + 4, 6, 6, flicker ? '#ff8787' : '#ff6b6b');
+    px(ctx, x - 6, y + 6, 12, 1, '#ffd43b');
+    px(ctx, x - 6, y + 8, 12, 1, '#ffd43b');
+  } else {
+    px(ctx, x - 5, y + 2, 10, 10, '#8f5900');
+    px(ctx, x - 4, y + 3, 8, 8, '#f59f00');
+    px(ctx, x - 2, y + 4, 4, 6, flicker ? '#fff9db' : '#ffe066');
+    px(ctx, x - 5, y + 7, 10, 1, '#d9480f');
+  }
+  // Bottom cap & golden tassel
+  px(ctx, x - 3, y + 12, 6, 2, '#3d1c0c');
+  px(ctx, x - 1, y + 14, 2, 4, '#ffd43b');
+}
+
+/**
+ * Draws a cute pixel-art Christmas tree with twinkling lights & gift boxes underneath.
+ */
+function drawChristmasTreeAndGifts(ctx: CanvasRenderingContext2D, baseX: number, baseY: number, time: number): void {
+  const cx = Math.round(baseX);
+  const by = Math.round(baseY);
+  const phase = Math.floor(time * 2) % 2;
+
+  // Trunk
+  px(ctx, cx - 3, by - 8, 6, 10, '#4a2511');
+  px(ctx, cx - 1, by - 8, 2, 10, '#6e3a1e');
+
+  // Bottom pine tier
+  px(ctx, cx - 16, by - 14, 32, 7, '#0b4728');
+  px(ctx, cx - 14, by - 18, 28, 5, '#126338');
+  px(ctx, cx - 15, by - 10, 6, 2, '#e7f5ff');
+  px(ctx, cx + 9, by - 10, 6, 2, '#e7f5ff');
+
+  // Mid pine tier
+  px(ctx, cx - 13, by - 25, 26, 7, '#0b4728');
+  px(ctx, cx - 11, by - 29, 22, 5, '#126338');
+  px(ctx, cx - 12, by - 21, 5, 2, '#e7f5ff');
+  px(ctx, cx + 7, by - 21, 5, 2, '#d0ebff');
+
+  // Upper pine tier
+  px(ctx, cx - 9, by - 35, 18, 6, '#126338');
+  px(ctx, cx - 6, by - 40, 12, 6, '#19874c');
+  px(ctx, cx - 3, by - 44, 6, 5, '#20a05b');
+  px(ctx, cx - 6, by - 32, 4, 2, '#ffffff');
+  px(ctx, cx + 3, by - 36, 3, 2, '#e7f5ff');
+
+  // Golden star topper
+  px(ctx, cx - 1, by - 51, 2, 7, '#ffd43b');
+  px(ctx, cx - 3, by - 49, 6, 2, '#ffd43b');
+  px(ctx, cx - 1, by - 49, 2, 2, '#fff9db');
+
+  // Simple twinkling pixel ornaments (integer phase flip, super fast on mobile!)
+  px(ctx, cx - 9, by - 15, 2, 2, phase === 0 ? '#ff6b6b' : '#ffd43b');
+  px(ctx, cx + 6, by - 16, 2, 2, phase === 0 ? '#74c0fc' : '#ff6b6b');
+  px(ctx, cx - 2, by - 20, 2, 2, phase === 0 ? '#ffd43b' : '#63e6be');
+  px(ctx, cx - 6, by - 26, 2, 2, phase === 0 ? '#63e6be' : '#ff6b6b');
+  px(ctx, cx + 4, by - 27, 2, 2, phase === 0 ? '#ff6b6b' : '#74c0fc');
+  px(ctx, cx - 1, by - 34, 2, 2, phase === 0 ? '#74c0fc' : '#ffd43b');
+
+  // Gift boxes (kado-kado) nestled beneath the tree
+  // Box 1: Red with gold ribbon (left)
+  px(ctx, cx - 18, by - 6, 9, 8, '#1a0a10');
+  px(ctx, cx - 17, by - 5, 7, 6, '#e03131');
+  px(ctx, cx - 14, by - 5, 1, 6, '#ffd43b');
+  px(ctx, cx - 17, by - 3, 7, 1, '#ffd43b');
+  px(ctx, cx - 15, by - 7, 3, 2, '#ffd43b');
+
+  // Box 2: Cyan with white ribbon (center-right)
+  px(ctx, cx + 6, by - 7, 10, 9, '#0a1f33');
+  px(ctx, cx + 7, by - 6, 8, 7, '#339af0');
+  px(ctx, cx + 10, by - 6, 2, 7, '#fff9db');
+  px(ctx, cx + 7, by - 3, 8, 1, '#fff9db');
+  px(ctx, cx + 9, by - 8, 4, 2, '#ff6b6b');
+
+  // Box 3: Small emerald gift (front)
+  px(ctx, cx - 6, by - 4, 7, 6, '#0a291a');
+  px(ctx, cx - 5, by - 3, 5, 4, '#20c997');
+  px(ctx, cx - 3, by - 3, 1, 4, '#ffd43b');
+  px(ctx, cx - 5, by - 2, 5, 1, '#ffd43b');
+}
+
+/**
+ * Draws a pixel-art date palm tree (pohon kurma) for Lebaran theme.
+ */
+function drawDatePalm(ctx: CanvasRenderingContext2D, baseX: number, baseY: number): void {
+  const cx = Math.round(baseX);
+  const by = Math.round(baseY);
+  // Curved stepped trunk
+  const segs = [
+    { dx: 0, dy: -6 },
+    { dx: 1, dy: -12 },
+    { dx: 2, dy: -18 },
+    { dx: 3, dy: -24 },
+    { dx: 4, dy: -30 },
+    { dx: 4, dy: -36 },
+  ];
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    px(ctx, cx + s.dx - 3, by + s.dy, 6, 7, '#6b4226');
+    px(ctx, cx + s.dx - 2, by + s.dy, 2, 6, '#8d5b34');
+    px(ctx, cx + s.dx - 3, by + s.dy + 5, 6, 1, '#4a2b16');
+  }
+  const topX = cx + 4;
+  const topY = by - 36;
+  // Golden-brown hanging date clusters (kurma)
+  px(ctx, topX - 5, topY + 1, 4, 5, '#b45309');
+  px(ctx, topX - 4, topY + 2, 2, 3, '#f59f00');
+  px(ctx, topX + 3, topY + 1, 4, 5, '#b45309');
+  px(ctx, topX + 4, topY + 2, 2, 3, '#f59f00');
+  // Arching emerald fronds
+  // Left fronds
+  px(ctx, topX - 18, topY - 4, 16, 4, '#2b9348');
+  px(ctx, topX - 22, topY - 1, 8, 4, '#1b6b32');
+  px(ctx, topX - 14, topY - 8, 12, 4, '#40c057');
+  // Right fronds
+  px(ctx, topX + 2, topY - 4, 16, 4, '#2b9348');
+  px(ctx, topX + 14, topY - 1, 8, 4, '#1b6b32');
+  px(ctx, topX + 2, topY - 8, 12, 4, '#40c057');
+  // Top crown sprig
+  px(ctx, topX - 5, topY - 11, 10, 4, '#51cf66');
+}
+
+/**
+ * Draws a cute pixel-art camel (unta) standing beside the date palm for Lebaran theme.
+ */
+function drawPixelCamel(ctx: CanvasRenderingContext2D, baseX: number, baseY: number, time: number): void {
+  const cx = Math.round(baseX);
+  const by = Math.round(baseY);
+  const nod = Math.floor(time * 1.5) % 2;
+
+  // Four legs
+  px(ctx, cx - 9, by - 9, 3, 11, '#8c5a2b');
+  px(ctx, cx - 5, by - 9, 2, 11, '#6f451d');
+  px(ctx, cx + 4, by - 9, 3, 11, '#8c5a2b');
+  px(ctx, cx + 8, by - 9, 2, 11, '#6f451d');
+  // Dark hooves
+  px(ctx, cx - 9, by + 1, 3, 2, '#3d240e');
+  px(ctx, cx + 4, by + 1, 3, 2, '#3d240e');
+  // Body & hump
+  px(ctx, cx - 11, by - 16, 22, 8, '#c68b47');
+  px(ctx, cx - 10, by - 17, 20, 2, '#e0a960');
+  px(ctx, cx - 6, by - 23, 11, 7, '#c68b47');
+  px(ctx, cx - 4, by - 25, 7, 3, '#e0a960');
+  // Festive emerald & gold saddle cloth
+  px(ctx, cx - 7, by - 19, 13, 5, '#099268');
+  px(ctx, cx - 7, by - 15, 13, 1, '#ffd43b');
+  // Tail
+  px(ctx, cx - 13, by - 14, 2, 5, '#8c5a2b');
+  // Curved neck & head facing right
+  px(ctx, cx + 9, by - 24, 4, 10, '#c68b47');
+  px(ctx, cx + 11, by - 28 + nod, 8, 5, '#e0a960');
+  px(ctx, cx + 11, by - 30 + nod, 2, 2, '#8c5a2b'); // ear
+  px(ctx, cx + 16, by - 27 + nod, 1, 1, '#1a0e05'); // eye
+  px(ctx, cx + 18, by - 26 + nod, 2, 2, '#8c5a2b'); // muzzle
+}
+
+/**
+ * Draws the grounded full-width forest floor, mossy tree roots, and seasonal ground landmarks.
  */
 export function drawForestGround(
   ctx: CanvasRenderingContext2D,
@@ -123,23 +334,45 @@ export function drawForestGround(
   baseY: number,
   trunkW: number,
   palette: BiomePalette,
-  time: number
+  time: number,
+  seasonalTheme: SeasonalThemeId = 'none'
 ): void {
   if (baseY > h + 40) return;
 
-  // Full-width dark earth foundation
-  px(ctx, 0, baseY + 6, w, h - baseY + 20, palette.earthDark);
-  px(ctx, 0, baseY + 12, w, 12, palette.earthMid);
+  const isSnow = seasonalTheme === 'snow';
+  const isLebaran = seasonalTheme === 'ketupat';
+  const isImlek = seasonalTheme === 'angpao';
+  const isLentera = seasonalTheme === 'lentera';
+  const isMerdeka = seasonalTheme === 'merdeka';
 
-  // Full-width layered retro grass turf strip
-  px(ctx, 0, baseY + 2, w, 8, palette.leafDark);
-  px(ctx, 0, baseY + 2, w, 4, palette.leafMid);
+  // Full-width earth foundation
+  px(ctx, 0, baseY + 6, w, h - baseY + 20, isSnow ? '#1e354d' : isLebaran ? '#4a3520' : palette.earthDark);
+  px(ctx, 0, baseY + 12, w, 12, isSnow ? '#2d4e6e' : isLebaran ? '#694b2d' : palette.earthMid);
 
-  // Stepped pixel grass blade tufts across the ground
-  for (let gx = 4; gx < w; gx += 14) {
-    const tuftH = ((gx * 7) % 3) + 2;
-    px(ctx, gx, baseY + 2 - tuftH, 4, tuftH, gx % 28 === 0 ? palette.leafLight : palette.leafMid);
-    px(ctx, gx + 4, baseY + 2 - Math.max(1, tuftH - 1), 2, tuftH, palette.leafDark);
+  if (isSnow) {
+    // Crisp snow-blanketed ground!
+    px(ctx, 0, baseY + 1, w, 10, '#a5d8ff');
+    px(ctx, 0, baseY + 1, w, 6, '#e7f5ff');
+    px(ctx, 0, baseY + 1, w, 2, '#ffffff');
+    // Subtle pixel snowdrifts along the floor
+    for (let gx = 8; gx < w; gx += 26) {
+      px(ctx, gx, baseY - 1, 12, 3, gx % 52 === 0 ? '#ffffff' : '#e7f5ff');
+    }
+  } else if (isLebaran) {
+    // Warm sandy meadow with emerald festive turf strip
+    px(ctx, 0, baseY + 2, w, 8, '#9c6e3b');
+    px(ctx, 0, baseY + 2, w, 4, '#2b9348');
+    px(ctx, 0, baseY + 2, w, 2, '#51cf66');
+  } else {
+    // Full-width layered retro grass turf strip
+    px(ctx, 0, baseY + 2, w, 8, palette.leafDark);
+    px(ctx, 0, baseY + 2, w, 4, palette.leafMid);
+    // Stepped pixel grass blade tufts across the ground
+    for (let gx = 4; gx < w; gx += 14) {
+      const tuftH = ((gx * 7) % 3) + 2;
+      px(ctx, gx, baseY + 2 - tuftH, 4, tuftH, gx % 28 === 0 ? palette.leafLight : palette.leafMid);
+      px(ctx, gx + 4, baseY + 2 - Math.max(1, tuftH - 1), 2, tuftH, palette.leafDark);
+    }
   }
 
   // Spread organic stepped tree roots left and right
@@ -160,38 +393,101 @@ export function drawForestGround(
   px(ctx, centerX + halfT + 12, baseY + 1, 10, 6, palette.barkDark);
   px(ctx, centerX + halfT + 12, baseY + 2, 7, 4, palette.barkMid);
 
-  // Small moss pillows nestled on roots
-  px(ctx, centerX - halfT - 12, baseY - 2, 6, 2, palette.barkMoss);
-  px(ctx, centerX + halfT + 7, baseY - 2, 5, 2, palette.barkMoss);
-
-  // Retro stone garden lantern (toro) to the right of the tree base
-  const lx = centerX + halfT + 44;
-  if (lx < w - 24) {
-    const flicker = Math.sin(time * 7) > -0.2;
-    // Glow aura
-    ctx.fillStyle = flicker ? 'rgba(255, 210, 110, 0.2)' : 'rgba(255, 180, 90, 0.14)';
-    ctx.fillRect(lx - 6, baseY - 26, 24, 18);
-    // Pedestal & column
-    px(ctx, lx, baseY - 2, 12, 5, '#464152');
-    px(ctx, lx + 3, baseY - 12, 6, 10, '#5c566b');
-    px(ctx, lx + 4, baseY - 12, 2, 10, '#787187');
-    // Firebox
-    px(ctx, lx + 1, baseY - 20, 10, 8, '#3d3847');
-    px(ctx, lx + 3, baseY - 18, 6, 4, flicker ? '#ffe066' : '#ff922b');
-    // Curved stone roof
-    px(ctx, lx - 3, baseY - 23, 18, 3, '#5c566b');
-    px(ctx, lx, baseY - 26, 12, 3, '#787187');
-    px(ctx, lx + 4, baseY - 28, 4, 2, '#918aa1');
+  if (isSnow) {
+    // Crisp snow caps resting on the tree roots
+    px(ctx, centerX - halfT - 16, baseY - 4, 10, 2, '#f8fafc');
+    px(ctx, centerX - halfT - 22, baseY, 9, 2, '#e7f5ff');
+    px(ctx, centerX + halfT + 4, baseY - 4, 10, 2, '#f8fafc');
+    px(ctx, centerX + halfT + 12, baseY, 9, 2, '#e7f5ff');
+  } else {
+    px(ctx, centerX - halfT - 12, baseY - 2, 6, 2, palette.barkMoss);
+    px(ctx, centerX + halfT + 7, baseY - 2, 5, 2, palette.barkMoss);
   }
 
-  // Mini crimson wooden torii gate silhouette on the far left meadow
-  const tx = centerX - halfT - 64;
-  if (tx > 18) {
-    px(ctx, tx - 14, baseY - 28, 4, 30, '#6e1d26');
-    px(ctx, tx + 10, baseY - 28, 4, 30, '#6e1d26');
-    px(ctx, tx - 18, baseY - 24, 36, 3, '#8f2530');
-    px(ctx, tx - 21, baseY - 30, 42, 4, '#24141d');
-    px(ctx, tx - 19, baseY - 28, 38, 3, '#b82e3b');
+  const flicker = Math.sin(time * 7) > -0.2;
+
+  if (isSnow) {
+    // 1 pixel-art Christmas tree + gifts on the right side
+    const treeX = centerX + halfT + 50;
+    if (treeX < w - 20) {
+      drawChristmasTreeAndGifts(ctx, treeX, baseY, time);
+    }
+    // Keep a frosty mini torii silhouette on the left
+    const tx = centerX - halfT - 64;
+    if (tx > 18) {
+      px(ctx, tx - 14, baseY - 28, 4, 30, '#6e1d26');
+      px(ctx, tx + 10, baseY - 28, 4, 30, '#6e1d26');
+      px(ctx, tx - 18, baseY - 24, 36, 3, '#8f2530');
+      px(ctx, tx - 21, baseY - 30, 42, 4, '#24141d');
+      px(ctx, tx - 19, baseY - 28, 38, 3, '#b82e3b');
+      px(ctx, tx - 21, baseY - 32, 42, 2, '#ffffff');
+    }
+  } else if (isLebaran) {
+    // Date palm tree on the right & cute camel on the left!
+    const palmX = centerX + halfT + 48;
+    if (palmX < w - 22) {
+      drawDatePalm(ctx, palmX, baseY);
+    }
+    const camelX = centerX - halfT - 54;
+    if (camelX > 20) {
+      drawPixelCamel(ctx, camelX, baseY, time);
+    }
+    // Festive hanging ketupat beside the trunk base roots
+    drawHangingKetupat(ctx, centerX - halfT - 20, baseY - 24, 6, Math.round(Math.sin(time * 2.5)));
+    drawHangingKetupat(ctx, centerX + halfT + 20, baseY - 24, 6, Math.round(Math.sin(time * 2.5 + 1.4)));
+  } else if (isImlek || isLentera) {
+    const variant = isImlek ? 'red' : 'gold';
+    const postColor = isImlek ? '#5c1818' : '#4a351c';
+    const rightX = centerX + halfT + 46;
+    if (rightX < w - 18) {
+      px(ctx, rightX, baseY - 30, 3, 32, postColor);
+      px(ctx, rightX - 10, baseY - 30, 12, 3, postColor);
+      drawPixelLantern(ctx, rightX - 8, baseY - 27, variant, flicker);
+    }
+    const leftX = centerX - halfT - 50;
+    if (leftX > 18) {
+      px(ctx, leftX, baseY - 30, 3, 32, postColor);
+      px(ctx, leftX + 1, baseY - 30, 12, 3, postColor);
+      drawPixelLantern(ctx, leftX + 11, baseY - 27, variant, flicker);
+    }
+  } else if (isMerdeka) {
+    // Standing red-white umbul-umbul poles flanking the ground
+    const drawUmbul = (pxBase: number, dir: 1 | -1) => {
+      px(ctx, pxBase, baseY - 40, 2, 42, '#495057');
+      px(ctx, pxBase - 1, baseY - 42, 4, 2, '#ffd43b');
+      const wave = Math.floor(time * 3) % 2;
+      px(ctx, pxBase + (dir === 1 ? 2 : -14 - wave), baseY - 39, 14, 5, '#e03131');
+      px(ctx, pxBase + (dir === 1 ? 2 : -12 - wave), baseY - 34, 12, 5, '#f8f9fa');
+      px(ctx, pxBase + (dir === 1 ? 2 : -9), baseY - 29, 9, 4, '#e03131');
+      px(ctx, pxBase + (dir === 1 ? 2 : -6), baseY - 25, 6, 4, '#f8f9fa');
+    };
+    if (centerX + halfT + 50 < w - 18) drawUmbul(centerX + halfT + 46, 1);
+    if (centerX - halfT - 50 > 18) drawUmbul(centerX - halfT - 48, -1);
+  } else {
+    // Retro stone garden lantern (toro) to the right of the tree base
+    const lx = centerX + halfT + 44;
+    if (lx < w - 24) {
+      ctx.fillStyle = flicker ? 'rgba(255, 210, 110, 0.2)' : 'rgba(255, 180, 90, 0.14)';
+      ctx.fillRect(lx - 6, baseY - 26, 24, 18);
+      px(ctx, lx, baseY - 2, 12, 5, '#464152');
+      px(ctx, lx + 3, baseY - 12, 6, 10, '#5c566b');
+      px(ctx, lx + 4, baseY - 12, 2, 10, '#787187');
+      px(ctx, lx + 1, baseY - 20, 10, 8, '#3d3847');
+      px(ctx, lx + 3, baseY - 18, 6, 4, flicker ? '#ffe066' : '#ff922b');
+      px(ctx, lx - 3, baseY - 23, 18, 3, '#5c566b');
+      px(ctx, lx, baseY - 26, 12, 3, '#787187');
+      px(ctx, lx + 4, baseY - 28, 4, 2, '#918aa1');
+    }
+
+    // Mini crimson wooden torii gate silhouette on the far left meadow
+    const tx = centerX - halfT - 64;
+    if (tx > 18) {
+      px(ctx, tx - 14, baseY - 28, 4, 30, '#6e1d26');
+      px(ctx, tx + 10, baseY - 28, 4, 30, '#6e1d26');
+      px(ctx, tx - 18, baseY - 24, 36, 3, '#8f2530');
+      px(ctx, tx - 21, baseY - 30, 42, 4, '#24141d');
+      px(ctx, tx - 19, baseY - 28, 38, 3, '#b82e3b');
+    }
   }
 }
 
@@ -260,7 +556,8 @@ export function drawBranch(
   style: BranchStyle,
   palette: BiomePalette,
   time: number,
-  dangerProximity: number
+  dangerProximity: number,
+  seasonalTheme: SeasonalThemeId = 'none'
 ): void {
   const dir = side === 'left' ? -1 : 1;
   const attachX = Math.round(centerX + dir * (trunkW / 2 - 1));
@@ -332,6 +629,15 @@ export function drawBranch(
     px(ctx, actualX + 1, ly + 3, 6, 7, '#ff7b3b');
     px(ctx, actualX + 2, ly + 4, 4, 4, '#ffe58f');
     px(ctx, actualX, ly + 6, 8, 1, '#9e1f1f');
+  } else if (seasonalTheme === 'ketupat' && style !== 'thorn') {
+    // Festive hanging ketupat on safe leafy branches during Lebaran!
+    const swing = Math.round(Math.sin(time * 2.6 + topY * 0.08));
+    const kx = dir === 1 ? attachX + 34 : attachX - 34;
+    drawHangingKetupat(ctx, kx, branchY + 6 + sway, 5, swing);
+  } else if (seasonalTheme === 'snow' && style !== 'thorn') {
+    // Light crisp snow dusting along branch top
+    drawRect(15, -12, 14, 2, '#f8fafc');
+    drawRect(33, -16, 13, 2, '#e7f5ff');
   }
 }
 
@@ -540,7 +846,7 @@ export function drawSnowfall(
 }
 
 /**
- * Lightweight seasonal atmosphere overlay capped at ~24 simple rects for smooth mobile FPS.
+ * Lightweight seasonal atmosphere overlay (garlands/bunting + capped particle specks for silky mobile FPS).
  */
 export function drawSeasonalAtmosphere(
   ctx: CanvasRenderingContext2D,
@@ -555,33 +861,58 @@ export function drawSeasonalAtmosphere(
     return;
   }
 
-  const count = 18;
+  // Top festive decorations (pure pixel rects, zero shadowBlur, ultra light on mobile!)
+  if (theme === 'merdeka') {
+    // Overhead strung red-and-white bunting flags (umbul-umbul gantung)
+    const step = 18;
+    const sagBase = 6;
+    for (let gx = 0; gx < w + step; gx += step) {
+      const t = gx / Math.max(1, w);
+      const sag = Math.round(Math.sin(t * Math.PI) * 10);
+      const cy = sagBase + sag;
+      // Thin dark string
+      px(ctx, gx, cy, step, 1, '#1a1423');
+      // Red & white fluttering triangle pennant
+      const sway = Math.floor(time * 2.5 + gx * 0.05) % 2;
+      px(ctx, gx + 3, cy + 1, 10, 4, '#e03131');
+      px(ctx, gx + 4, cy + 5, 8, 4, '#f8f9fa');
+      px(ctx, gx + 6 + sway, cy + 9, 4, 3, '#e03131');
+    }
+  } else if (theme === 'angpao') {
+    // Corner red Chinese lanterns up high framing the sky
+    const flicker = Math.sin(time * 6) > -0.2;
+    drawPixelLantern(ctx, 18, 4, 'red', flicker);
+    drawPixelLantern(ctx, w - 18, 4, 'red', flicker);
+  } else if (theme === 'ketupat') {
+    // Top corner ketupat string for festive Lebaran framing
+    const sway = Math.round(Math.sin(time * 2.2));
+    drawHangingKetupat(ctx, 18, 0, 8, sway);
+    drawHangingKetupat(ctx, w - 18, 0, 8, -sway);
+  }
+
+  const count = 12;
   for (let i = 0; i < count; i++) {
     const speedY = 14 + (i % 4) * 5;
     const speedX = -5 + (i % 3) * 4;
-    const baseX = (i * 61 + 23) % w;
-    const baseY = (i * 43 + 17) % h;
+    const baseX = (i * 67 + 23) % w;
+    const baseY = (i * 47 + 17) % h;
     const sway = Math.sin(time * 1.6 + i * 1.1) * 7;
     const fx = Math.round(((baseX + time * speedX + sway) % w + w) % w);
     const fy = Math.round(((baseY + time * speedY) % h + h) % h);
 
     if (theme === 'ketupat') {
-      // Tiny emerald-gold ketupat diamond
       px(ctx, fx - 1, fy - 2, 3, 5, '#123828');
       px(ctx, fx - 2, fy - 1, 5, 3, '#20c997');
       px(ctx, fx, fy - 1, 1, 3, '#ffd43b');
     } else if (theme === 'angpao') {
-      // Mini crimson & gold angpao packet
       px(ctx, fx - 2, fy - 3, 4, 6, '#e03131');
       px(ctx, fx - 2, fy - 1, 4, 1, '#ffd43b');
     } else if (theme === 'lentera') {
-      // Warm drifting golden lantern dot
-      ctx.fillStyle = 'rgba(255, 212, 59, 0.25)';
+      ctx.fillStyle = 'rgba(255, 212, 59, 0.22)';
       ctx.fillRect(fx - 3, fy - 3, 6, 6);
       px(ctx, fx - 1, fy - 2, 3, 4, '#ff922b');
       px(ctx, fx, fy - 1, 1, 2, '#fff9db');
     } else if (theme === 'merdeka') {
-      // Red/white fluttering confetti
       px(ctx, fx, fy, 3, 2, i % 2 === 0 ? '#e03131' : '#f8f9fa');
     }
   }
@@ -1786,6 +2117,95 @@ function drawPandaGemoySprite(
   }
 }
 
+function drawPixelRects(
+  ctx: CanvasRenderingContext2D,
+  ops: PixelRect[] | undefined,
+  offsetX = 0,
+  offsetY = 0
+): void {
+  if (!ops || ops.length === 0) return;
+  for (let i = 0; i < ops.length; i++) {
+    const r = ops[i];
+    px(ctx, r.x + offsetX, r.y + offsetY, r.w, r.h, r.c);
+  }
+}
+
+/**
+ * Renders crisp deterministic retro pixel-art textures strictly inside a body rectangle.
+ * Enables authentic multi-tone camo blotches, tiger stripes, dragon scales, cyber circuits, etc.
+ */
+function drawSurfacePattern(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  pattern: SurfacePatternId,
+  colors: [string, string, string],
+  seed = 0
+): void {
+  if (pattern === 'none' || w <= 0 || h <= 0) return;
+  const [c0, c1, c2] = colors;
+  for (let py = 0; py < h; py++) {
+    for (let pxIdx = 0; pxIdx < w; pxIdx++) {
+      const gx = pxIdx + seed;
+      const gy = py + seed * 3;
+      const hash = ((gx * 73 + gy * 151 + gx * gy * 17) & 255);
+      let paint: string | null = null;
+
+      if (pattern === 'camo') {
+        // Multi-tone woodland/desert camouflage blotches (grouped 2x1/2x2 organic blobs)
+        const bx = Math.floor((pxIdx + (py % 2)) / 2);
+        const by = Math.floor(py / 2);
+        const blob = ((bx * 37 + by * 91 + seed * 13) ^ (bx * by * 7)) & 31;
+        if (blob < 8) paint = c0;
+        else if (blob >= 16 && blob < 22) paint = c1;
+        else if (blob >= 26) paint = c2;
+      } else if (pattern === 'stripes') {
+        const band = (gx + gy) % 5;
+        if (band === 0 || band === 1) paint = c0;
+        else if (band === 3) paint = c1;
+      } else if (pattern === 'spots') {
+        if ((gx % 4 === 1 && gy % 4 === 1) || (gx % 4 === 3 && gy % 4 === 3)) paint = c0;
+        else if (hash % 19 === 0) paint = c1;
+      } else if (pattern === 'armor') {
+        if (py === 0 || py === h - 1) paint = c2;
+        else if (py % 3 === 0) paint = c0;
+        else if (pxIdx === 0 || pxIdx === w - 1) paint = c1;
+      } else if (pattern === 'scales') {
+        const offset = (py % 2) * 2;
+        if ((pxIdx + offset) % 3 === 0 && py % 2 === 0) paint = c0;
+        else if ((pxIdx + offset) % 3 === 1 && py % 2 === 1) paint = c1;
+      } else if (pattern === 'checkers') {
+        const cell = (Math.floor(pxIdx / 2) + Math.floor(py / 2)) % 2;
+        paint = cell === 0 ? c0 : c1;
+      } else if (pattern === 'circuit') {
+        if (py % 3 === 1 && pxIdx % 2 === 0) paint = c0;
+        else if (pxIdx % 4 === 2) paint = c1;
+        if (hash % 23 === 0) paint = c2;
+      } else if (pattern === 'flames') {
+        const fromBottom = h - 1 - py;
+        const tongue = (pxIdx * 3 + seed) % 4;
+        if (fromBottom <= 1) paint = c2;
+        else if (fromBottom <= 2 + (tongue % 2)) paint = c1;
+        else if (fromBottom <= 4 && tongue === 1) paint = c0;
+      } else if (pattern === 'stars') {
+        if (hash % 17 === 0) paint = c2;
+        else if (hash % 23 === 0) paint = c1;
+        else if (hash % 13 === 0) paint = c0;
+      } else if (pattern === 'bricks') {
+        const rowOffset = (Math.floor(py / 2) % 2) * 2;
+        if (py % 2 === 1 || (pxIdx + rowOffset) % 4 === 0) paint = c0;
+        else if (hash % 11 === 0) paint = c1;
+      }
+
+      if (paint) {
+        px(ctx, x + pxIdx, y + py, 1, 1, paint);
+      }
+    }
+  }
+}
+
 /**
  * Draws the crisp retro pixel-art ninja with katana, headband, high-contrast rim highlight, and custom skins.
  */
@@ -1878,28 +2298,45 @@ export function drawNinjaSprite(
     return;
   }
 
+  const pa = skinDef.pixelArt;
+  const activeAura = pa ? pa.aura : parts.aura;
+  const showHeadband = !pa?.hideHeadband;
+  const showKatana = !pa?.hideKatana;
+
   if (!flashWhite) {
-    drawSkinAura(ctx, parts.aura, breath, time);
-    drawSkinBackStyle(ctx, parts.scarf, p.scarfA, p.scarfB, breath, outline, time);
+    drawSkinAura(ctx, activeAura, breath, time);
+    if (!pa || pa.useScarf) {
+      drawSkinBackStyle(ctx, parts.scarf, p.scarfA, p.scarfB, breath, outline, time);
+    }
   }
 
   if (pose === 'idle') {
     // Upright heroic lobby stance (feet planted straight on ground, NOT gripping trunk)
-    px(ctx, -10, -15 + breath, 4, 3, trim);
-    px(ctx, -9, -12 + breath, 3, 6, steel);
-    px(ctx, -7, -6 + breath, 3, 5, steel);
+    if (showKatana) {
+      px(ctx, -10, -15 + breath, 4, 3, trim);
+      px(ctx, -9, -12 + breath, 3, 6, steel);
+      px(ctx, -7, -6 + breath, 3, 5, steel);
+    }
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.backOps, 0, breath);
+    }
 
     // Outer head & torso silhouette
     px(ctx, -8, -12 + breath, 16, 13, outline);
     px(ctx, -7, 0 + breath, 14, 11, outline);
 
-    // Head hood & crisp rim light
+    // Head hood & crisp rim light (+ bespoke surface pattern)
     px(ctx, -6, -10 + breath, 12, 9, suitDark);
-    px(ctx, -6, -10 + breath, 3, 8, suitRim);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -6, -10 + breath, 12, 9, pa.pattern, pa.patternColors, 1);
+    }
+    px(ctx, -6, -10 + breath, 2, 8, suitRim);
 
-    // Headband
-    px(ctx, -7, -7 + breath, 14, 3, band);
-    px(ctx, -6, -7 + breath, 7, 1, bandLight);
+    // Headband (optional for helmets/hats/custom heads)
+    if (showHeadband) {
+      px(ctx, -7, -7 + breath, 14, 3, band);
+      px(ctx, -6, -7 + breath, 7, 1, bandLight);
+    }
 
     // Calm focused shinobi eyes — or wide startled white eyes during Kaget emote!
     px(ctx, -3, -4 + breath, 8, 3, skin);
@@ -1913,14 +2350,24 @@ export function drawNinjaSprite(
       px(ctx, 2, -3 + breath, 2, 2, eye);
     }
 
-    drawSkinFaceOverlay(ctx, parts.face, breath, flashWhite, p.eye);
-    drawSkinHeadgear(ctx, parts.headgear, breath, outline, flashWhite);
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.faceOps, 0, breath);
+      drawPixelRects(ctx, pa.headOps, 0, breath);
+    } else {
+      drawSkinFaceOverlay(ctx, parts.face, breath, flashWhite, p.eye);
+      drawSkinHeadgear(ctx, parts.headgear, breath, outline, flashWhite);
+    }
 
-    // Upright torso & sash belt
+    // Upright torso & sash belt (+ bespoke surface pattern)
     px(ctx, -5, 1 + breath, 10, 9, suitMid);
-    px(ctx, -5, 1 + breath, 2, 8, suitRim);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -5, 1 + breath, 10, 9, pa.pattern, pa.patternColors, 3);
+    }
+    px(ctx, -5, 1 + breath, 1, 8, suitRim);
     px(ctx, -5, 6 + breath, 10, 2, belt);
-    if ((skinDef.id === 'natal2026' || parts.headgear === 'santa_hat') && !flashWhite) {
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.torsoOps, 0, breath);
+    } else if ((skinDef.id === 'natal2026' || parts.headgear === 'santa_hat') && !flashWhite) {
       px(ctx, -1, 6 + breath, 2, 2, '#ffd43b');
       px(ctx, -5, 1 + breath, 10, 2, '#f8f9fa');
     }
@@ -1934,6 +2381,9 @@ export function drawNinjaSprite(
 
     px(ctx, -8, armLeftY + breath, 3, 8, outline);
     px(ctx, -7, armLeftY + 1 + breath, 2, 5, suitMid);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -7, armLeftY + 1 + breath, 2, 5, pa.pattern, pa.patternColors, 5);
+    }
     px(ctx, -7, armLeftY + 6 + breath, 2, 2, skin);
 
     if (clapping) {
@@ -1942,91 +2392,161 @@ export function drawNinjaSprite(
     } else {
       px(ctx, 5, armRightY + breath, 3, 8, outline);
       px(ctx, 5, armRightY + 1 + breath, 2, 5, suitMid);
+      if (pa && !flashWhite) {
+        drawSurfacePattern(ctx, 5, armRightY + 1 + breath, 2, 5, pa.pattern, pa.patternColors, 7);
+      }
       px(ctx, 5, armRightY + 6 + breath, 2, 2, skin);
     }
 
     // Both legs standing straight and planted firmly on the grass
     px(ctx, -6, 10, 5, 7, outline);
     px(ctx, -5, 10, 3, 5, suitDark);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -5, 10, 3, 5, pa.pattern, pa.patternColors, 9);
+    }
     px(ctx, -5, 15, 4, 2, boots);
 
     px(ctx, 1, 10, 5, 7, outline);
     px(ctx, 2, 10, 3, 5, suitDark);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, 2, 10, 3, 5, pa.pattern, pa.patternColors, 11);
+    }
     px(ctx, 2, 15, 4, 2, boots);
+
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.legOps, 0, 0);
+    }
   } else if (pose === 'ko') {
+    if (pa && !flashWhite) drawPixelRects(ctx, pa.backOps, 0, 0);
     px(ctx, -9, -12, 18, 22, outline);
     px(ctx, -7, -10, 14, 10, suitDark);
-    px(ctx, -6, -6, 12, 4, band);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -7, -10, 14, 10, pa.pattern, pa.patternColors, 1);
+    }
+    if (showHeadband) px(ctx, -6, -6, 12, 4, band);
     px(ctx, -4, -5, 8, 3, skin);
     px(ctx, -2, -4, 1, 1, eye);
     px(ctx, 1, -4, 1, 1, eye);
-    drawSkinFaceOverlay(ctx, parts.face, 0, flashWhite, p.eye);
-    drawSkinHeadgear(ctx, parts.headgear, 0, outline, flashWhite);
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.faceOps, 0, 0);
+      drawPixelRects(ctx, pa.headOps, 0, 0);
+    } else {
+      drawSkinFaceOverlay(ctx, parts.face, 0, flashWhite, p.eye);
+      drawSkinHeadgear(ctx, parts.headgear, 0, outline, flashWhite);
+    }
     px(ctx, -7, 0, 14, 8, suitMid);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -7, 0, 14, 8, pa.pattern, pa.patternColors, 3);
+    }
     px(ctx, -5, 2, 10, 2, belt);
+    if (pa && !flashWhite) drawPixelRects(ctx, pa.torsoOps, 0, 0);
     px(ctx, -9, 7, 5, 5, suitDark);
     px(ctx, 4, 7, 5, 5, suitDark);
   } else if (pose === 'leap') {
+    if (pa && !flashWhite) drawPixelRects(ctx, pa.backOps, -1, 1);
     px(ctx, -10, -11, 20, 21, outline);
     px(ctx, -8, -9, 15, 11, suitDark);
-    px(ctx, -7, -5, 13, 3, band);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -8, -9, 15, 11, pa.pattern, pa.patternColors, 1);
+    }
+    if (showHeadband) px(ctx, -7, -5, 13, 3, band);
     px(ctx, -4, -4, 9, 3, skin);
     px(ctx, 1, -3, 2, 2, eye);
-    drawSkinFaceOverlay(ctx, parts.face, 1, flashWhite, p.eye);
-    drawSkinHeadgear(ctx, parts.headgear, 1, outline, flashWhite);
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.faceOps, 0, 1);
+      drawPixelRects(ctx, pa.headOps, 0, 1);
+    } else {
+      drawSkinFaceOverlay(ctx, parts.face, 1, flashWhite, p.eye);
+      drawSkinHeadgear(ctx, parts.headgear, 1, outline, flashWhite);
+    }
     px(ctx, -8, 1, 14, 7, suitMid);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -8, 1, 14, 7, pa.pattern, pa.patternColors, 3);
+    }
     px(ctx, -6, 2, 12, 2, suitRim);
-    px(ctx, -13, -13, 4, 4, steel);
-    px(ctx, -10, -10, 4, 4, steel);
+    if (pa && !flashWhite) drawPixelRects(ctx, pa.torsoOps, 0, 0);
+    if (showKatana) {
+      px(ctx, -13, -13, 4, 4, steel);
+      px(ctx, -10, -10, 4, 4, steel);
+    }
     px(ctx, -9, 6, 7, 5, suitDark);
     px(ctx, 1, 5, 7, 5, suitDark);
   } else {
-    // Katana hilt diagonal on back
-    px(ctx, -11, -15 + breath, 4, 3, trim);
-    px(ctx, -10, -12 + breath, 3, 5, steel);
-    px(ctx, -8, -7 + breath, 3, 4, steel);
+    // Katana hilt diagonal on back (or bespoke AI backOps: rifle, backpack, wings, jetpack, etc.)
+    if (showKatana) {
+      px(ctx, -11, -15 + breath, 4, 3, trim);
+      px(ctx, -10, -12 + breath, 3, 5, steel);
+      px(ctx, -8, -7 + breath, 3, 4, steel);
+    }
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.backOps, -1, breath);
+    }
 
     // Outer silhouette
     px(ctx, -8, -12 + breath, 16, 13, outline);
     px(ctx, -7, 0 + breath, 14, 10, outline);
 
-    // Head hood & crisp rim light
+    // Head hood & crisp rim light (+ bespoke surface pattern)
     px(ctx, -6, -10 + breath, 12, 9, suitDark);
-    px(ctx, -6, -10 + breath, 3, 8, suitRim);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -6, -10 + breath, 12, 9, pa.pattern, pa.patternColors, 1);
+    }
+    px(ctx, -6, -10 + breath, 2, 8, suitRim);
 
-    // Headband
-    px(ctx, -7, -7 + breath, 14, 3, band);
-    px(ctx, -6, -7 + breath, 7, 1, bandLight);
+    // Headband (optional for helmets/hats/custom heads)
+    if (showHeadband) {
+      px(ctx, -7, -7 + breath, 14, 3, band);
+      px(ctx, -6, -7 + breath, 7, 1, bandLight);
+    }
 
     // Focused shinobi eyes facing trunk
     px(ctx, -2, -4 + breath, 8, 3, skin);
     px(ctx, 2, -3 + breath, 2, 2, eye);
     px(ctx, -1, -3 + breath, 2, 2, eye);
 
-    drawSkinFaceOverlay(ctx, parts.face, breath, flashWhite, p.eye);
-    drawSkinHeadgear(ctx, parts.headgear, breath, outline, flashWhite);
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.faceOps, 0, breath);
+      drawPixelRects(ctx, pa.headOps, 0, breath);
+    } else {
+      drawSkinFaceOverlay(ctx, parts.face, breath, flashWhite, p.eye);
+      drawSkinHeadgear(ctx, parts.headgear, breath, outline, flashWhite);
+    }
 
-    // Torso & belt
+    // Torso & belt (+ bespoke surface pattern)
     px(ctx, -6, 1 + breath, 12, 8, suitMid);
-    px(ctx, -6, 1 + breath, 3, 7, suitRim);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -6, 1 + breath, 12, 8, pa.pattern, pa.patternColors, 3);
+    }
+    px(ctx, -6, 1 + breath, 2, 7, suitRim);
     px(ctx, -6, 5 + breath, 12, 2, belt);
-    if ((skinDef.id === 'natal2026' || parts.headgear === 'santa_hat') && !flashWhite) {
+    if (pa && !flashWhite) {
+      drawPixelRects(ctx, pa.torsoOps, 0, breath);
+    } else if ((skinDef.id === 'natal2026' || parts.headgear === 'santa_hat') && !flashWhite) {
       px(ctx, -1, 5 + breath, 2, 2, '#ffd43b');
       px(ctx, -6, 1 + breath, 12, 2, '#f8f9fa');
     }
 
-    // Gripping arms on trunk
+    // Gripping arms LOCKED onto trunk bark (always intact so hands never float!)
     px(ctx, 5, -1 + breath, 7, 4, outline);
     px(ctx, 5, 0 + breath, 6, 2, suitMid);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, 5, 0 + breath, 4, 2, pa.pattern, pa.patternColors, 5);
+    }
     px(ctx, 9, 0 + breath, 3, 2, skin);
 
-    // Tucked gripping legs
+    // Tucked gripping legs LOCKED onto trunk bark (always intact so feet never float!)
     px(ctx, -3, 8, 12, 5, outline);
     px(ctx, -1, 9, 9, 3, suitDark);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -1, 9, 7, 3, pa.pattern, pa.patternColors, 9);
+    }
     px(ctx, 6, 9, 3, 3, boots);
 
     px(ctx, -8, 9, 7, 7, outline);
     px(ctx, -6, 10, 4, 5, suitDark);
+    if (pa && !flashWhite) {
+      drawSurfacePattern(ctx, -6, 10, 4, 5, pa.pattern, pa.patternColors, 11);
+    }
     px(ctx, -4, 14, 4, 2, boots);
   }
 
