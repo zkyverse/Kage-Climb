@@ -27,6 +27,7 @@ interface SocialModalProps {
   onGuildIdChanged: (guildId: string | null) => void;
   onRequireLogin: () => void;
   onStartWarDuel: (room: DuelRoomData, context: ActiveWarDuelContext) => void;
+  onStartFriendDuel?: (room: DuelRoomData) => void;
   onInspectPlayer?: (target: { uid?: string; ninjaId?: string }) => void;
   onClose: () => void;
 }
@@ -43,6 +44,7 @@ export const SocialModal: React.FC<SocialModalProps> = ({
   onGuildIdChanged,
   onRequireLogin,
   onStartWarDuel,
+  onStartFriendDuel,
   onInspectPlayer,
   onClose,
 }) => {
@@ -164,6 +166,7 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                   profile={profile}
                   eventsConfig={eventsConfig}
                   unreadByPair={friendUnreadByPair}
+                  onStartFriendDuel={onStartFriendDuel}
                   onInspectPlayer={onInspectPlayer}
                 />
               )}

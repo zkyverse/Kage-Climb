@@ -91,6 +91,11 @@ import {
 import {
   BOT_ROSTER,
   buildDynamicBotRoster,
+  clampBotMaxClassicScore,
+  clampBotMaxGuildLevel,
+  clampBotMaxLevel,
+  clampBotMaxTrophies,
+  clampBotMinRushTimeMs,
   createBotDuelState,
   getBotClassicEntries,
   getBotGuilds,
@@ -717,10 +722,10 @@ test('presence helpers format online and offline last-seen durations accurately'
 });
 
 test('BGM track lookup, skin rarity sorting, nick styles, and unread message counting work accurately', () => {
-  // BGM tracks (default + 3 GM-selectable MP3s)
-  assert.equal(BGM_TRACKS.length, 4);
+  // BGM tracks (default + 2 GM-selectable MP3s)
+  assert.equal(BGM_TRACKS.length, 3);
   assert.equal(getBgmTrackById('unknown').id, 'default');
-  assert.equal(getBgmTrackById('mice_on_venus').label, 'Mice on Venus');
+  assert.equal(getBgmTrackById('mice_on_venus').id, 'default');
   assert.equal(getBgmTrackById('victory').id, 'victory');
   assert.equal(getBgmTrackById('dhurke').id, 'dhurke');
 
@@ -1607,4 +1612,68 @@ test('abstract duel matchmaking wait varies and AI skill scales by trophy tier',
   const fastRun = runBot(legendaSkill, 1234);
   assert.ok(slowRun.finished && fastRun.finished);
   assert.ok(slowRun.sec > fastRun.sec, `expected Pemula (${slowRun.sec.toFixed(2)}s) slower than Legenda (${fastRun.sec.toFixed(2)}s)`);
+});
+
+test('chat timestamps, friend duel invite tags, and GM bot max caps clamp properly', async () => {
+  const { formatChatTime, formatDuelInviteText, parseDuelInviteText } = await import('./guild');
+  const baseNow = new Date(2026, 11, 31, 15, 30, 0).getTime();
+  const sameDay = new Date(2026, 11, 31, 9, 5, 0).getTime();
+  const yesterday = new Date(2026, 11, 30, 21, 12, 0).getTime();
+  const older = new Date(2026, 11, 25, 8, 4, 0).getTime();
+  assert.equal(formatChatTime(sameDay, baseNow), '09:05');
+  assert.equal(formatChatTime(yesterday, baseNow), 'Kemarin 21:12');
+  assert.equal(formatChatTime(older, baseNow), '25/12 08:04');
+  assert.equal(formatChatTime(0, baseNow), '');
+
+  const invite = formatDuelInviteText('ab12cd');
+  assert.equal(invite, '[[DUEL_INVITE:AB12CD]]');
+  assert.equal(parseDuelInviteText(invite), 'AB12CD');
+  assert.equal(parseDuelInviteText('halo bro'), null);
+
+  assert.equal(clampBotMaxClassicScore(100), 500);
+  assert.equal(clampBotMaxClassicScore(7234), 7234);
+  assert.equal(clampBotMaxLevel(120), 100);
+  assert.equal(clampBotMaxTrophies(50), 100);
+  assert.equal(clampBotMaxGuildLevel(40), 25);
+  assert.equal(clampBotMinRushTimeMs(5000), 10000);
+  assert.equal(clampBotMinRushTimeMs(16500), 16500);
+  assert.equal(clampBotMinRushTimeMs(99999), 60000);
+
+  const far = Date.UTC(2027, 5, 1, 0, 0, 0);
+  const lowCfg = {
+    enabled: true,
+    count: 20,
+    maxClassicScore: 2500,
+    minRushTimeMs: 17500,
+    maxLevel: 12,
+    maxTrophies: 240,
+    maxGuildLevel: 6,
+  };
+  const lowClassic = getBotClassicEntries(lowCfg, far);
+  const lowRush = getBotRushEntries(lowCfg, far);
+  const lowLevels = getBotLevelEntries(lowCfg, far);
+  const lowTrophies = getBotTrophyEntries(lowCfg, far);
+  const lowGuilds = getBotGuilds(lowCfg, far);
+  assert.ok(lowClassic.every((e) => e.score <= 2500));
+  assert.ok(lowRush.every((e) => e.timeMs >= 17500));
+  assert.ok(Math.min(...lowRush.map((e) => e.timeMs)) < 19500);
+  assert.ok(lowLevels.every((e) => e.level <= 12));
+  assert.ok(lowTrophies.every((e) => e.trophies <= 240));
+  assert.ok(lowGuilds.every((g) => getGuildLevelInfo(g.exp).level <= 6));
+
+  const highCfg = {
+    enabled: true,
+    count: 20,
+    maxClassicScore: 9500,
+    minRushTimeMs: 12500,
+    maxLevel: 35,
+    maxTrophies: 1200,
+    maxGuildLevel: 15,
+  };
+  const highClassic = getBotClassicEntries(highCfg, far);
+  const highRush = getBotRushEntries(highCfg, far);
+  assert.ok(highClassic.every((e) => e.score <= 9500));
+  assert.ok(Math.max(...highClassic.map((e) => e.score)) > 7200);
+  assert.ok(highRush.every((e) => e.timeMs >= 12500));
+  assert.ok(Math.min(...highRush.map((e) => e.timeMs)) < 14000);
 });

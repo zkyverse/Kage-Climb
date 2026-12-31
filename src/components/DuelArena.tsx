@@ -540,11 +540,13 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     };
   }, [opponentUidForLookup]);
 
-  // Settle Duel Kembar trophies (+20 win / -10 loss, min 0) and optional Guild War result EXACTLY ONCE!
+  // Settle Rank Liga trophies (+20 win / -10 loss, min 0) ONLY on public matchmaking; private rooms are friendly (EXP-only)!
   useEffect(() => {
     if (room.status !== 'finished' || !room.winnerUid || trophySettledRef.current) return;
     if (forfeitedRef.current) return; // forfeit already settled before leaving
     trophySettledRef.current = true;
+
+    const isRankedMatch = !effectiveIsGuildWar && Boolean(room.isPublicMatchmaking);
 
     if (onDuelComplete && !duelCompleteCalledRef.current) {
       duelCompleteCalledRef.current = true;
@@ -555,7 +557,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     const won = room.winnerUid === myUid;
     try {
       if (window.localStorage.getItem(storageKey) === '1') {
-        if (!effectiveIsGuildWar) {
+        if (isRankedMatch) {
           setTrophyDelta(won ? DUEL_WIN_TROPHIES : -DUEL_LOSS_TROPHIES);
         }
         return;
@@ -568,7 +570,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     if (won) audioRef.current?.playVictory();
     else audioRef.current?.playHitBranch();
 
-    if (!effectiveIsGuildWar) {
+    if (isRankedMatch) {
       setTrophyDelta(won ? DUEL_WIN_TROPHIES : -DUEL_LOSS_TROPHIES);
       void awardDuelTrophies(profile, won).then((nextTrophies) => {
         onTrophiesUpdated(nextTrophies);
@@ -582,7 +584,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     const isCustomToken = seasonalThemeRef.current !== 'none' && seasonalThemeRef.current !== 'snow';
     void addWalletCurrency(profile, {
       coins: st.coins,
-      crystals: !effectiveIsGuildWar && won ? 3 : 0,
+      crystals: isRankedMatch && won ? 3 : 0,
       snowflakes: isCustomToken ? 0 : st.snowflakes,
       souls: st.souls,
       eventTokens: isCustomToken ? st.snowflakes : 0,
@@ -672,7 +674,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
           duelCompleteCalledRef.current = true;
           onDuelComplete(opponentUid, { ...r, status: 'finished', winnerUid: opponentUid });
         }
-        if (!effectiveIsGuildWar) {
+        if (!effectiveIsGuildWar && Boolean(r.isPublicMatchmaking)) {
           const nextTrophies = await awardDuelTrophies(profile, false);
           onTrophiesUpdated(nextTrophies);
         }
@@ -1417,13 +1419,17 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
             <p className="text-sm font-semibold text-[#f8efd4]">
               {didIWin
                 ? oppHeight < summit
-                  ? `Lawan keluar — kamu menang Duel Kembar!`
+                  ? `Lawan keluar — kamu menang ${room.isPublicMatchmaking ? 'Rank Liga' : 'Duel Sahabat'}!`
                   : `Kamu menaklukkan puncak ${summit}m lebih dulu dari ${oppName}!`
-                : `${oppName} memenangkan Duel Kembar.`}
+                : `${oppName} memenangkan ${room.isPublicMatchmaking ? 'Rank Liga' : 'Duel Sahabat'}.`}
             </p>
             {effectiveIsGuildWar ? (
               <div className="font-pixel border-2 border-[#d4a359] bg-[#2a1d10] px-3 py-2 text-[10px] text-[#ffd43b]">
                 PERANG GUILD · +EXP CLAN
+              </div>
+            ) : !room.isPublicMatchmaking ? (
+              <div className="font-pixel border-2 border-[#69db7c] bg-[#162d24] px-3 py-2 text-[10px] text-[#8ce99a]">
+                DUEL SAHABAT · +EXP (TANPA TROFI)
               </div>
             ) : (
               trophyDelta !== null && (

@@ -1,6 +1,6 @@
 {
   "name": "Kage Climb",
-  "description": "Mainkan Kage Climb, game ninja 2D retro memanjat pohon bambu! Taklukkan mode Bayangan, Kilat Puncak, Duel Kembar online, Guild, dan papan skor musiman.",
+  "description": "Mainkan Kage Climb, game ninja 2D retro memanjat pohon bambu! Taklukkan mode Bayangan, Kilat Puncak, Rank Liga online, Guild, dan papan skor musiman.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -11,7 +11,7 @@ import { getTitleRank } from './ranks';
 import { expRequiredForAccountLevel } from './levels';
 import { createInitialGameState, createSeededRng, generateNextSegment } from './logic';
 import { getLatestFridayResetMs } from './seasons';
-import type { GuildJoinMode, GuildRole } from './guild';
+import { GuildJoinMode, GuildRole, expRequiredForGuildLevel } from './guild';
 import {
   GuildEmblemColorId,
   GuildEmblemIconId,
@@ -21,14 +21,29 @@ import {
 export interface BotConfig {
   enabled: boolean;
   count: number; // 0..40 active slots displayed on leaderboards from the 211-player pool
+  maxClassicScore?: number; // 500..50000 (default 7180)
+  minRushTimeMs?: number;   // 10000..60000 fastest allowed Rush time in ms (default 14380)
+  maxLevel?: number;        // 5..100 (default 25)
+  maxTrophies?: number;     // 100..5000 (default 720)
+  maxGuildLevel?: number;   // 2..25 (default 10)
 }
 
 export const MIN_BOT_COUNT = 0;
 export const MAX_BOT_COUNT = 40;
+export const DEFAULT_BOT_MAX_CLASSIC = 7180;
+export const DEFAULT_BOT_MIN_RUSH_MS = 14380;
+export const DEFAULT_BOT_MAX_LEVEL = 25;
+export const DEFAULT_BOT_MAX_TROPHIES = 720;
+export const DEFAULT_BOT_MAX_GUILD_LEVEL = 10;
 
 export const DEFAULT_BOT_CONFIG: BotConfig = {
   enabled: false,
   count: 20,
+  maxClassicScore: DEFAULT_BOT_MAX_CLASSIC,
+  minRushTimeMs: DEFAULT_BOT_MIN_RUSH_MS,
+  maxLevel: DEFAULT_BOT_MAX_LEVEL,
+  maxTrophies: DEFAULT_BOT_MAX_TROPHIES,
+  maxGuildLevel: DEFAULT_BOT_MAX_GUILD_LEVEL,
 };
 
 // Reference epoch (2026-12-01 UTC) for slow, natural time-based progression
@@ -210,7 +225,7 @@ const BOT_GUILDS_SEED: readonly BotGuildSeed[] = [
     id: 'botguild_f2b',
     name: 'Fajar To Bayang',
     tag: 'Q4M9P',
-    description: 'Klan aktif duel kembar, wajib kompak dan ramah.',
+    description: 'Klan aktif Rank Liga, wajib kompak dan ramah.',
     joinMode: 'invite_only',
     minTrophies: 80,
     minLevel: 4,
@@ -511,7 +526,19 @@ function computeBaseTrophies(idx: number): number {
  * - classicScore is STRICTLY MONOTONIC non-decreasing (stays the same or climbs slightly, NEVER drops!)
  * - rushTimeMs is STRICTLY MONOTONIC non-increasing (stays the same or improves slightly, NEVER slows down!)
  */
-export function buildDynamicBotRoster(nowMs = Date.now()): BotProfile[] {
+export function buildDynamicBotRoster(
+  nowMs = Date.now(),
+  config?: BotConfig | null
+): BotProfile[] {
+  const maxClassicCap = clampBotMaxClassicScore(config?.maxClassicScore);
+  const minRushCap = clampBotMinRushTimeMs(config?.minRushTimeMs);
+  const maxRushCap = Math.max(34000, minRushCap + 16000);
+  const maxLevelCap = clampBotMaxLevel(config?.maxLevel);
+  const maxTrophiesCap = clampBotMaxTrophies(config?.maxTrophies);
+  const classicScale = maxClassicCap > DEFAULT_BOT_MAX_CLASSIC ? maxClassicCap / DEFAULT_BOT_MAX_CLASSIC : 1;
+  const trophyScale = maxTrophiesCap > DEFAULT_BOT_MAX_TROPHIES ? maxTrophiesCap / DEFAULT_BOT_MAX_TROPHIES : 1;
+  const levelScale = maxLevelCap > DEFAULT_BOT_MAX_LEVEL ? maxLevelCap / DEFAULT_BOT_MAX_LEVEL : 1;
+
   const elapsedDays = Math.max(0, (nowMs - PROGRESSION_EPOCH_MS) / DAY_MS);
   const cycleBucket = Math.floor(Math.max(0, nowMs - PROGRESSION_EPOCH_MS) / CYCLE_MS);
   // Friday 15:00 WIB weekly season boundary so Classic & Rush reset smoothly each week!
@@ -530,7 +557,7 @@ export function buildDynamicBotRoster(nowMs = Date.now()): BotProfile[] {
 
     // Realistic slow cumulative trophy walk over the last 8 cycles (with ~55% offline/idle pauses!)
     // Guarantees a player at 29 trophies moves slowly (+20 / -10 / 0), NEVER jumping 29 -> 300!
-    const baseTrophies = computeBaseTrophies(idx);
+    const baseTrophies = Math.round(computeBaseTrophies(idx) * trophyScale);
     let walkDelta = 0;
     const lookback = 8;
     for (let step = lookback - 1; step >= 0; step--) {
@@ -546,12 +573,12 @@ export function buildDynamicBotRoster(nowMs = Date.now()): BotProfile[] {
       }
     }
     const clampedWalk = Math.max(-30, Math.min(60, walkDelta));
-    const trophies = Math.max(0, baseTrophies + clampedWalk);
+    const trophies = Math.max(0, Math.min(maxTrophiesCap, baseTrophies + clampedWalk));
 
     // Independent Bayangan (Classic) score: STRICTLY MONOTONIC cumulative MAX inside the Friday season!
     // Once a player hits e.g. 5798, their score either stays at 5798 or climbs slightly until next Friday reset.
     const cRoll = hash01(idx * 149 + 31 + seasonBucket * 5);
-    const targetClassic =
+    const rawTargetClassic =
       cRoll > 0.95
         ? 5400 + Math.floor(hash01(idx * 61 + 7 + seasonBucket) * 1650)
         : cRoll > 0.74
@@ -559,9 +586,13 @@ export function buildDynamicBotRoster(nowMs = Date.now()): BotProfile[] {
           : cRoll > 0.36
             ? 1850 + Math.floor(hash01(idx * 73 + 13 + seasonBucket) * 1550)
             : 650 + Math.floor(hash01(idx * 79 + 19 + seasonBucket) * 1200);
-    let classicScore = Math.max(
-      260,
-      Math.round(targetClassic * (0.34 + hash01(idx * 193 + seasonBucket) * 0.22))
+    const targetClassic = Math.round(rawTargetClassic * classicScale);
+    let classicScore = Math.min(
+      maxClassicCap,
+      Math.max(
+        260,
+        Math.round(targetClassic * (0.34 + hash01(idx * 193 + seasonBucket) * 0.22))
+      )
     );
     for (let b = 1; b <= seasonCycle; b++) {
       const playedRoll = hash01(idx * 251 + b * 29 + seasonBucket * 13);
@@ -570,7 +601,7 @@ export function buildDynamicBotRoster(nowMs = Date.now()): BotProfile[] {
       const attemptScore = Math.round(
         targetClassic * (0.42 + 0.58 * stepFactor) * (0.86 + hash01(idx * 263 + b * 31) * 0.22)
       );
-      classicScore = Math.max(classicScore, Math.min(7180, attemptScore));
+      classicScore = Math.max(classicScore, Math.min(maxClassicCap, attemptScore));
     }
     const classicHeight = Math.max(18, Math.round(classicScore / 23.5 + (hash01(idx * 11) - 0.5) * 14));
     const classicBestCombo = Math.max(4, Math.round(classicHeight / 6.8 + (hash01(idx * 15) - 0.4) * 5));
@@ -590,21 +621,33 @@ export function buildDynamicBotRoster(nowMs = Date.now()): BotProfile[] {
             : 22800 + Math.floor(hash01(idx * 101 + 17 + seasonBucket) * 6500);
     if (idx === 1) targetRushMs = 15110;
     if (idx === 3) targetRushMs = 15210;
+    if (minRushCap < DEFAULT_BOT_MIN_RUSH_MS) {
+      targetRushMs = Math.max(
+        minRushCap + 80,
+        Math.round(targetRushMs * (minRushCap / DEFAULT_BOT_MIN_RUSH_MS))
+      );
+    } else if (minRushCap > DEFAULT_BOT_MIN_RUSH_MS) {
+      targetRushMs = Math.max(
+        minRushCap + 80,
+        targetRushMs + (minRushCap - DEFAULT_BOT_MIN_RUSH_MS)
+      );
+    }
     const openingPenaltyMs = Math.round(2100 + hash01(idx * 211 + seasonBucket) * 1900);
-    let rushTimeMs = Math.min(34000, targetRushMs + openingPenaltyMs);
+    let rushTimeMs = Math.max(minRushCap, Math.min(maxRushCap, targetRushMs + openingPenaltyMs));
     for (let b = 1; b <= seasonCycle; b++) {
       const playedRoll = hash01(idx * 271 + b * 37 + seasonBucket * 17);
       if (playedRoll < 0.62) continue; // Offline / resting -> keeps exact PB time!
       const stepFactor = Math.min(1, (b + 1) / 28);
       const remainingPenalty = Math.round(openingPenaltyMs * (1 - stepFactor) * (0.7 + hash01(idx * 281 + b * 41) * 0.5));
-      const attemptMs = Math.max(14380, Math.min(34000, targetRushMs + remainingPenalty));
+      const attemptMs = Math.max(minRushCap, Math.min(maxRushCap, targetRushMs + remainingPenalty));
       rushTimeMs = Math.min(rushTimeMs, attemptMs);
     }
-    const rushBestCombo = Math.max(7, Math.round(42 - (rushTimeMs - 14000) / 520));
+    rushTimeMs = Math.max(minRushCap, rushTimeMs);
+    const rushBestCombo = Math.max(7, Math.min(60, Math.round(42 - (rushTimeMs - 14000) / 520)));
 
-    // Independent Account Level progression: realistic Lv.2 up to Lv.25 (gentle weekly growth, never reset!)
+    // Independent Account Level progression: gentle weekly growth up to GM-configured maxLevel (default 25)
     const lRoll = hash01(idx * 179 + 59);
-    const baseLevel =
+    const rawBaseLevel =
       lRoll > 0.94
         ? 16 + Math.floor(hash01(idx * 103 + 3) * 4)
         : lRoll > 0.75
@@ -612,9 +655,10 @@ export function buildDynamicBotRoster(nowMs = Date.now()): BotProfile[] {
           : lRoll > 0.42
             ? 6 + Math.floor(hash01(idx * 109 + 11) * 5)
             : 2 + Math.floor(hash01(idx * 113 + 13) * 4);
+    const baseLevel = Math.round(rawBaseLevel * levelScale);
     const elapsedWeeks = elapsedDays / 7;
-    const slowLevelGain = Math.floor(Math.min(7, elapsedWeeks * (0.35 + hash01(idx * 23) * 0.5)));
-    const level = Math.max(2, Math.min(25, baseLevel + slowLevelGain));
+    const slowLevelGain = Math.floor(Math.min(7 * levelScale, elapsedWeeks * (0.35 + hash01(idx * 23) * 0.5) * levelScale));
+    const level = Math.max(2, Math.min(maxLevelCap, baseLevel + slowLevelGain));
     const expRatio = 0.08 + hash01(idx * 157 + cycleBucket * 3) * 0.82;
     const accountExp = computeExpForLevel(level, expRatio);
 
@@ -681,6 +725,46 @@ export function clampBotCount(raw: unknown): number {
   return Math.max(MIN_BOT_COUNT, Math.min(MAX_BOT_COUNT, n));
 }
 
+export function clampBotMaxClassicScore(raw: unknown): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULT_BOT_MAX_CLASSIC;
+  return Math.max(500, Math.min(50000, n));
+}
+
+export function clampBotMinRushTimeMs(raw: unknown): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULT_BOT_MIN_RUSH_MS;
+  return Math.max(10000, Math.min(60000, n));
+}
+
+export function clampBotMaxLevel(raw: unknown): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULT_BOT_MAX_LEVEL;
+  return Math.max(5, Math.min(100, n));
+}
+
+export function clampBotMaxTrophies(raw: unknown): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULT_BOT_MAX_TROPHIES;
+  return Math.max(100, Math.min(5000, n));
+}
+
+export function clampBotMaxGuildLevel(raw: unknown): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return DEFAULT_BOT_MAX_GUILD_LEVEL;
+  return Math.max(2, Math.min(25, n));
+}
+
+export function computeMaxGuildExpForLevel(maxGuildLevel: number): number {
+  const safeLv = clampBotMaxGuildLevel(maxGuildLevel);
+  if (safeLv === DEFAULT_BOT_MAX_GUILD_LEVEL) return 3650;
+  let total = 0;
+  for (let lv = 1; lv <= safeLv; lv++) {
+    total += expRequiredForGuildLevel(lv);
+  }
+  return Math.max(760, total - 1);
+}
+
 export function normalizeBotConfig(raw: unknown): BotConfig {
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_BOT_CONFIG };
@@ -689,6 +773,11 @@ export function normalizeBotConfig(raw: unknown): BotConfig {
   return {
     enabled: Boolean(obj.enabled),
     count: clampBotCount(obj.count),
+    maxClassicScore: clampBotMaxClassicScore(obj.maxClassicScore),
+    minRushTimeMs: clampBotMinRushTimeMs(obj.minRushTimeMs),
+    maxLevel: clampBotMaxLevel(obj.maxLevel),
+    maxTrophies: clampBotMaxTrophies(obj.maxTrophies),
+    maxGuildLevel: clampBotMaxGuildLevel(obj.maxGuildLevel),
   };
 }
 
@@ -700,9 +789,13 @@ export function isBotGuildId(guildId?: string | null): boolean {
   return typeof guildId === 'string' && guildId.startsWith('botguild_');
 }
 
-export function findBotByUid(uid?: string | null, nowMs = Date.now()): BotProfile | null {
+export function findBotByUid(
+  uid?: string | null,
+  nowMs = Date.now(),
+  config?: BotConfig | null
+): BotProfile | null {
   if (!uid || !isBotUid(uid)) return null;
-  const roster = buildDynamicBotRoster(nowMs);
+  const roster = buildDynamicBotRoster(nowMs, config);
   return roster.find((b) => b.uid === uid) ?? null;
 }
 
@@ -713,7 +806,7 @@ export function getActiveBots(config?: BotConfig | null, nowMs = Date.now()): Bo
   if (!config || !config.enabled) return [];
   const count = clampBotCount(config.count);
   if (count <= 0) return [];
-  const roster = buildDynamicBotRoster(nowMs);
+  const roster = buildDynamicBotRoster(nowMs, config);
   return [...roster]
     .sort((a, b) => b.classicScore - a.classicScore || a.seedIndex - b.seedIndex)
     .slice(0, count);
@@ -727,7 +820,7 @@ export function getBotClassicEntries(config?: BotConfig | null, nowMs = Date.now
   if (!config || !config.enabled) return [];
   const count = clampBotCount(config.count);
   if (count <= 0) return [];
-  const top = [...buildDynamicBotRoster(nowMs)]
+  const top = [...buildDynamicBotRoster(nowMs, config)]
     .sort((a, b) => b.classicScore - a.classicScore || b.classicHeight - a.classicHeight || a.seedIndex - b.seedIndex)
     .slice(0, count);
   return top.map((b, idx) => ({
@@ -754,7 +847,7 @@ export function getBotRushEntries(config?: BotConfig | null, nowMs = Date.now())
   if (!config || !config.enabled) return [];
   const count = clampBotCount(config.count);
   if (count <= 0) return [];
-  const top = [...buildDynamicBotRoster(nowMs)]
+  const top = [...buildDynamicBotRoster(nowMs, config)]
     .sort((a, b) => a.rushTimeMs - b.rushTimeMs || b.rushBestCombo - a.rushBestCombo || a.seedIndex - b.seedIndex)
     .slice(0, count);
   return top.map((b, idx) => ({
@@ -780,7 +873,7 @@ export function getBotLevelEntries(config?: BotConfig | null, nowMs = Date.now()
   if (!config || !config.enabled) return [];
   const count = clampBotCount(config.count);
   if (count <= 0) return [];
-  const top = [...buildDynamicBotRoster(nowMs)]
+  const top = [...buildDynamicBotRoster(nowMs, config)]
     .sort((a, b) => b.accountExp - a.accountExp || b.level - a.level || a.seedIndex - b.seedIndex)
     .slice(0, count);
   return top.map((b, idx) => ({
@@ -805,7 +898,7 @@ export function getBotTrophyEntries(config?: BotConfig | null, nowMs = Date.now(
   if (!config || !config.enabled) return [];
   const count = clampBotCount(config.count);
   if (count <= 0) return [];
-  const top = [...buildDynamicBotRoster(nowMs)]
+  const top = [...buildDynamicBotRoster(nowMs, config)]
     .sort((a, b) => b.trophies - a.trophies || a.seedIndex - b.seedIndex)
     .slice(0, count);
   return top.map((b, idx) => ({
@@ -823,12 +916,15 @@ export function getBotTrophyEntries(config?: BotConfig | null, nowMs = Date.now(
 
 /**
  * Returns 14 virtual bot guilds with varied member counts (6..22/25), emblem logos,
- * random 5-char tags, and slowly progressing EXP/wins/losses. Never touches Firestore!
+ * random 5-char tags, and slowly progressing EXP/wins/losses capped by GM's maxGuildLevel. Never touches Firestore!
  */
 export function getBotGuilds(config?: BotConfig | null, nowMs = Date.now()): BotGuildSnapshot[] {
   if (!config || !config.enabled) return [];
   const elapsedDays = Math.max(0, (nowMs - PROGRESSION_EPOCH_MS) / DAY_MS);
-  const roster = buildDynamicBotRoster(nowMs);
+  const roster = buildDynamicBotRoster(nowMs, config);
+  const maxGuildLv = clampBotMaxGuildLevel(config.maxGuildLevel);
+  const maxGuildExp = computeMaxGuildExpForLevel(maxGuildLv);
+  const guildScale = maxGuildLv > DEFAULT_BOT_MAX_GUILD_LEVEL ? maxGuildExp / 3650 : 1;
 
   return BOT_GUILDS_SEED.map((g, gIdx) => {
     const members = roster
@@ -840,8 +936,12 @@ export function getBotGuilds(config?: BotConfig | null, nowMs = Date.now()): Bot
     const leader = members[0];
     const coLeaders = members.filter((m) => m.guildRole === 'co_leader');
     const elapsedWeeks = elapsedDays / 7;
-    const weeklyExpGain = Math.round(g.dailyExpGain * 1.6);
-    const exp = Math.max(760, Math.min(3650, Math.round(g.baseExp + elapsedWeeks * weeklyExpGain)));
+    const weeklyExpGain = Math.round(g.dailyExpGain * 1.6 * guildScale);
+    const minExp = Math.min(760, maxGuildExp);
+    const exp = Math.max(
+      minExp,
+      Math.min(maxGuildExp, Math.round(g.baseExp * guildScale + elapsedWeeks * weeklyExpGain))
+    );
     const wins = g.baseWins + Math.floor(elapsedDays * (0.18 + (gIdx % 3) * 0.05));
     const losses = g.baseLosses + Math.floor(elapsedDays * (0.1 + ((gIdx + 1) % 3) * 0.04));
 
@@ -873,9 +973,13 @@ export function getBotGuilds(config?: BotConfig | null, nowMs = Date.now()): Bot
   });
 }
 
-export function findBotGuildById(guildId?: string | null, nowMs = Date.now()): BotGuildSnapshot | null {
+export function findBotGuildById(
+  guildId?: string | null,
+  nowMs = Date.now(),
+  config?: BotConfig | null
+): BotGuildSnapshot | null {
   if (!guildId || !isBotGuildId(guildId)) return null;
-  const all = getBotGuilds({ enabled: true, count: MAX_BOT_COUNT }, nowMs);
+  const all = getBotGuilds({ ...DEFAULT_BOT_CONFIG, ...(config ?? {}), enabled: true, count: MAX_BOT_COUNT }, nowMs);
   return all.find((g) => g.guildId === guildId) ?? null;
 }
 
@@ -922,7 +1026,7 @@ export function pickDuelBot(
   rng: () => number = Math.random,
   nowMs = Date.now()
 ): BotProfile {
-  const roster = buildDynamicBotRoster(nowMs);
+  const roster = buildDynamicBotRoster(nowMs, config);
   const pool = config?.enabled ? roster : roster.slice(0, 32);
   const surprise = rng();
 

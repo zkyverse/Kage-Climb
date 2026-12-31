@@ -19,6 +19,7 @@ import {
   HelpRequestCurrency,
   checkGuildJoinEligibility,
   compressGuildLogoFile,
+  formatChatTime,
   getGuildLevelInfo,
   isGuildOfficer,
   isSameSenderAsPrevious,
@@ -318,7 +319,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
     setInfoMsg('');
     try {
       if (isBotGuildId(g.guildId)) {
-        const bg = findBotGuildById(g.guildId);
+        const bg = findBotGuildById(g.guildId, Date.now(), eventsConfig?.botConfig);
         setPreviewMembers(
           bg
             ? bg.members.map((m) => ({
@@ -741,7 +742,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                           wingClassName="h-3 w-3.5"
                         />
                       </button>
-                      <LevelBadge level={m.level ?? 1} size="xs" />
+                      <LevelBadge level={m.level ?? 1} size="xs" lite />
                     </div>
                     <div
                       className={`text-[10px] font-semibold ${
@@ -763,6 +764,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                       specialTitle={m.specialTitle ?? null}
                       compact
                       showTrophies={false}
+                      lite
                     />
                   </span>
                 </div>
@@ -1348,6 +1350,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                                 specialTitle={crestSpecial}
                                 compact
                                 showTrophies={false}
+                                lite
                               />
                             </span>
                           </div>
@@ -1364,6 +1367,11 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                       >
                         {renderMessageWithTags(m.text)}
                       </div>
+                      {m.createdAtMs > 0 && (
+                        <span className="mt-0.5 text-[9px] font-medium text-[#9c8ab0] tabular-nums">
+                          {formatChatTime(m.createdAtMs)}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
@@ -1549,7 +1557,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                   <div className="min-w-0">
                     <div className="truncate text-[11px] font-bold text-[#fff9e6]">{req.name}</div>
                     <div className="flex items-center gap-1.5 text-[9px] text-[#cbb9d9]">
-                      <LevelBadge level={req.level} size="xs" />
+                      <LevelBadge level={req.level} size="xs" lite />
                       <span>· {req.trophies} trofi</span>
                     </div>
                   </div>
@@ -1596,7 +1604,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                       wingClassName="h-3 w-3.5"
                     />
                   </button>
-                  <LevelBadge level={m.level ?? 1} size="xs" />
+                  <LevelBadge level={m.level ?? 1} size="xs" lite />
                   <span className="inline-flex origin-left scale-[0.75]">
                     <TitleCrestBadge
                       trophies={m.trophies}
@@ -1604,6 +1612,7 @@ export const GuildTab: React.FC<GuildTabProps> = ({
                       specialTitle={m.specialTitle ?? null}
                       compact
                       showTrophies={false}
+                      lite
                     />
                   </span>
                 </div>

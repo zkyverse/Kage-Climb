@@ -4,13 +4,15 @@ import { getAccountLevelTier } from '../game/levels';
 interface LevelBadgeProps {
   level: number;
   size?: 'xs' | 'sm' | 'md';
+  /** Disables heavy animated drop-shadow/shimmer layers for smooth 60fps scrolling in lists. */
+  lite?: boolean;
 }
 
 /**
  * Engraved SVG level crest supporting unlimited levels (Lv.1..Lv.100+++):
  * Every tier has its own animated polish & ornamentation escalating toward Lv.50, Lv.75, and Lv.100+.
  */
-export const LevelBadge: React.FC<LevelBadgeProps> = ({ level, size = 'sm' }) => {
+export const LevelBadge: React.FC<LevelBadgeProps> = ({ level, size = 'sm', lite = false }) => {
   const safeLv = Math.max(1, Math.floor(Number.isFinite(level) ? level : 1));
   const tier = getAccountLevelTier(safeLv);
   const uid = useId().replace(/:/g, '');
@@ -24,8 +26,9 @@ export const LevelBadge: React.FC<LevelBadgeProps> = ({ level, size = 'sm' }) =>
         ? { pad: 'px-3.5 py-2', text: 'text-[9.5px]', icon: 'h-4 w-4', wing: 'h-4.5 w-4' }
         : { pad: 'px-3 py-1.5', text: 'text-[8.5px]', icon: 'h-3.5 w-3.5', wing: 'h-4 w-3.5' };
 
-  const outerAnimClass =
-    tier.id === 'grandmaster'
+  const outerAnimClass = lite
+    ? ''
+    : tier.id === 'grandmaster'
       ? 'level-grand-pulse'
       : tier.id === 'amethyst'
         ? 'level-amethyst-pulse'
@@ -33,31 +36,37 @@ export const LevelBadge: React.FC<LevelBadgeProps> = ({ level, size = 'sm' }) =>
           ? 'level-bronze-gleam'
           : '';
 
-  const innerSweepClass = tier.shimmer
-    ? 'level-shimmer'
-    : tier.id === 'amethyst'
-      ? 'level-amethyst-sweep'
-      : tier.id === 'sapphire'
-        ? 'level-sapphire-flow'
-        : tier.id === 'jade'
-          ? 'level-jade-sweep'
-          : '';
+  const innerSweepClass = lite
+    ? ''
+    : tier.shimmer
+      ? 'level-shimmer'
+      : tier.id === 'amethyst'
+        ? 'level-amethyst-sweep'
+        : tier.id === 'sapphire'
+          ? 'level-sapphire-flow'
+          : tier.id === 'jade'
+            ? 'level-jade-sweep'
+            : '';
 
   return (
     <span
       className={`relative inline-flex shrink-0 items-center gap-1 select-none align-middle ${outerAnimClass}`}
       title={`Level ${safeLv}`}
-      style={{
-        filter: `drop-shadow(0 1px 0 rgba(10,6,18,0.92)) drop-shadow(0 0 ${
-          tier.id === 'grandmaster'
-            ? '9px'
-            : tier.hasWings
-              ? '6px'
-              : tier.engraved
-                ? '4.5px'
-                : '2.5px'
-        } ${tier.glow})`,
-      }}
+      style={
+        lite
+          ? undefined
+          : {
+              filter: `drop-shadow(0 1px 0 rgba(10,6,18,0.92)) drop-shadow(0 0 ${
+                tier.id === 'grandmaster'
+                  ? '9px'
+                  : tier.hasWings
+                    ? '6px'
+                    : tier.engraved
+                      ? '4.5px'
+                      : '2.5px'
+              } ${tier.glow})`,
+            }
+      }
     >
       {tier.hasWings && size !== 'xs' && (
         <svg viewBox="0 0 14 16" className={`${sizeCfg.wing} shrink-0`} aria-hidden="true">
@@ -209,7 +218,7 @@ export const LevelBadge: React.FC<LevelBadgeProps> = ({ level, size = 'sm' }) =>
         </svg>
 
         {/* Subtle sparkle accent on Lv.30+ (richer dual sparkles on Lv.75+/100+) */}
-        {safeLv >= 30 && size !== 'xs' && (
+        {!lite && safeLv >= 30 && size !== 'xs' && (
           <>
             <span
               className="level-sparkle pointer-events-none absolute left-1 top-0.5 z-20 h-1 w-1 rotate-45"
@@ -283,9 +292,10 @@ export const LevelBadge: React.FC<LevelBadgeProps> = ({ level, size = 'sm' }) =>
           className={`relative z-10 font-pixel whitespace-nowrap leading-none tracking-wide ${sizeCfg.text}`}
           style={{
             color: tier.textColor,
-            textShadow: tier.engraved
-              ? `0 1px 0 #0d0814, 0 0 6px ${tier.glow}`
-              : '0 1px 0 #0d0814',
+            textShadow:
+              !lite && tier.engraved
+                ? `0 1px 0 #0d0814, 0 0 6px ${tier.glow}`
+                : '0 1px 0 #0d0814',
           }}
         >
           LV.{safeLv}

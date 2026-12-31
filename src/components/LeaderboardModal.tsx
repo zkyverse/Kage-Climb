@@ -52,6 +52,7 @@ function renderPlayerTitle(entry: {
         specialTitle={resolved.specialTitle}
         compact
         showTrophies={false}
+        lite
       />
     </div>
   );
@@ -100,7 +101,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     tab === 'level'
       ? 'Peringkat level tertinggi Shinobi'
       : tab === 'trophies'
-        ? 'Peringkat trofi Duel Kembar'
+        ? 'Peringkat trofi Rank Liga'
         : 'Top 10 dapat hadiah mingguan';
 
   const renderMyRankStrip = (
@@ -210,7 +211,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             </div>
           ) : (
             <>
-              <div className="flex-1 overflow-y-auto pr-1">
+              <div className="flex-1 overflow-y-auto overscroll-contain pr-1" style={{ contain: 'layout style' }}>
                 <table className="w-full border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b-2 border-[#3b242e] text-[10px] uppercase tracking-wider text-[#d4a359]">
@@ -318,7 +319,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             </div>
           ) : (
             <>
-              <div className="flex-1 overflow-y-auto pr-1">
+              <div className="flex-1 overflow-y-auto overscroll-contain pr-1" style={{ contain: 'layout style' }}>
                 <table className="w-full border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b-2 border-[#3b242e] text-[10px] uppercase tracking-wider text-[#d4a359]">
@@ -426,7 +427,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             </div>
           ) : (
             <>
-              <div className="flex-1 overflow-y-auto pr-1">
+              <div className="flex-1 overflow-y-auto overscroll-contain pr-1" style={{ contain: 'layout style' }}>
                 <table className="w-full border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b-2 border-[#3b242e] text-[10px] uppercase tracking-wider text-[#d4a359]">
@@ -483,7 +484,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                           {renderPlayerTitle(entry)}
                         </td>
                         <td className="py-2.5 pl-2 text-right align-middle">
-                          <LevelBadge level={entry.level} size="sm" />
+                          <LevelBadge level={entry.level} size="sm" lite />
                         </td>
                       </tr>
                     ))}
@@ -494,7 +495,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 renderMyRankStrip(
                   myLevelIdx + 1,
                   levelEntries[myLevelIdx],
-                  <LevelBadge level={levelEntries[myLevelIdx].level} size="sm" />
+                  <LevelBadge level={levelEntries[myLevelIdx].level} size="sm" lite />
                 )}
             </>
           )
@@ -504,15 +505,15 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           trophyEntries.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
               <p className="text-sm font-semibold text-[#f8efd4]">
-                Belum ada peringkat trofi Duel Kembar.
+                Belum ada peringkat trofi Rank Liga.
               </p>
               <p className="max-w-xs text-xs text-[#cbb9d9]">
-                Menangkan pertandingan Duel Kembar untuk mengumpulkan trofi dan naik gelar!
+                Menangkan pertandingan Rank Liga untuk mengumpulkan trofi dan naik gelar!
               </p>
             </div>
           ) : (
             <>
-              <div className="flex-1 overflow-y-auto pr-1">
+              <div className="flex-1 overflow-y-auto overscroll-contain pr-1" style={{ contain: 'layout style' }}>
                 <table className="w-full border-collapse text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b-2 border-[#3b242e] text-[10px] uppercase tracking-wider text-[#d4a359]">

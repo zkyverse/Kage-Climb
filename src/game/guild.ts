@@ -486,6 +486,38 @@ export function getExpiredChatMessageIds(
   return sortedNewestFirst.slice(safeMax).map((m) => m.id);
 }
 
+/**
+ * Formats a chat message timestamp concisely (HH:mm today, Kemarin HH:mm yesterday, DD/MM HH:mm otherwise).
+ */
+export function formatChatTime(timestampMs: number, nowMs = Date.now()): string {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '';
+  const d = new Date(timestampMs);
+  const now = new Date(nowMs);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const timePart = `${hh}:${mm}`;
+
+  const dDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const nowDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diffDays = Math.round((nowDay - dDay) / 86_400_000);
+
+  if (diffDays === 0) return timePart;
+  if (diffDays === 1) return `Kemarin ${timePart}`;
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dd}/${mo} ${timePart}`;
+}
+
+export function formatDuelInviteText(roomId: string): string {
+  return `[[DUEL_INVITE:${roomId.trim().toUpperCase()}]]`;
+}
+
+export function parseDuelInviteText(text: string): string | null {
+  if (typeof text !== 'string') return null;
+  const m = /^\[\[DUEL_INVITE:([A-Z0-9]{4,10})\]\]$/.exec(text.trim());
+  return m ? m[1] : null;
+}
+
 export function createEmptyWarRounds(): GuildWarRoundSlot[] {
   return [0, 1, 2].map((slot) => ({
     slot,

@@ -7,6 +7,8 @@ interface TitleCrestBadgeProps {
   specialTitle?: SpecialTitleId | null;
   compact?: boolean;
   showTrophies?: boolean;
+  /** Disables heavy animated drop-shadow/shimmer layers for smooth 60fps scrolling in lists. */
+  lite?: boolean;
 }
 
 /**
@@ -25,6 +27,7 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
   specialTitle = null,
   compact = false,
   showTrophies = true,
+  lite = false,
 }) => {
   const rank = getTitleRank(trophies, isGameMaster, specialTitle);
   const gm = rank.isGameMaster;
@@ -40,33 +43,37 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
   const isKilat = rank.id === 'silver';
   const isJade = rank.id === 'jade';
 
-  const shimmerClass = gm
-    ? 'level-shimmer'
-    : isExec
-      ? 'level-sapphire-flow'
-      : isVip
-        ? 'level-jade-sweep'
-        : isChairman
-          ? 'level-amethyst-sweep'
-          : isLegend
-            ? 'title-sweep-legend'
-            : isShogun
-              ? 'title-sweep-shogun'
-              : isKilat
-                ? 'title-sweep-kilat'
-                : isJade
-                  ? 'title-sweep-jade'
-                  : '';
+  const shimmerClass = lite
+    ? ''
+    : gm
+      ? 'level-shimmer'
+      : isExec
+        ? 'level-sapphire-flow'
+        : isVip
+          ? 'level-jade-sweep'
+          : isChairman
+            ? 'level-amethyst-sweep'
+            : isLegend
+              ? 'title-sweep-legend'
+              : isShogun
+                ? 'title-sweep-shogun'
+                : isKilat
+                  ? 'title-sweep-kilat'
+                  : isJade
+                    ? 'title-sweep-jade'
+                    : '';
 
-  const auraClass = gm
-    ? 'level-grand-pulse'
-    : isLegend
-      ? 'title-aura-legend'
-      : isShogun
-        ? 'title-aura-shogun'
-        : isMaster
-          ? 'title-aura-master'
-          : '';
+  const auraClass = lite
+    ? ''
+    : gm
+      ? 'level-grand-pulse'
+      : isLegend
+        ? 'title-aura-legend'
+        : isShogun
+          ? 'title-aura-shogun'
+          : isMaster
+            ? 'title-aura-master'
+            : '';
 
   const sidePad = gm
     ? compact
@@ -111,7 +118,7 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
     <div
       className={`relative inline-flex items-center select-none ${outerMargin} ${auraClass}`}
       style={
-        auraClass
+        auraClass || lite
           ? undefined
           : {
               filter: `drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 ${
@@ -121,7 +128,7 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
       }
     >
       {/* Subtle rising pixel purple flame aura wisps ONLY for Legenda Rembulan */}
-      {isLegend && (
+      {!lite && isLegend && (
         <span className="pointer-events-none absolute inset-x-1 -top-1.5 z-0 flex justify-between px-2" aria-hidden="true">
           <span className="title-flame-wisp h-2 w-1.5 rounded-t-full bg-[#c084fc]/85 shadow-[0_0_5px_#a855f7]" />
           <span className="title-flame-wisp-d1 h-2.5 w-1.5 rounded-t-full bg-[#d8b4fe]/90 shadow-[0_0_6px_#9333ea]" />
@@ -129,7 +136,7 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
         </span>
       )}
       {/* Subtle rising ember sparks for Shogun Puncak */}
-      {isShogun && (
+      {!lite && isShogun && (
         <span className="pointer-events-none absolute inset-x-2 -top-1 z-0 flex justify-around" aria-hidden="true">
           <span className="title-flame-wisp h-1.5 w-1 rounded-t-full bg-[#ffd43b]/75 shadow-[0_0_4px_#f59f00]" />
           <span className="title-flame-wisp-d2 h-1.5 w-1 rounded-t-full bg-[#ff922b]/75 shadow-[0_0_4px_#fd7e14]" />
@@ -385,7 +392,7 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
       {isVip && (
         <>
           <svg
-            className={`pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 level-sparkle ${
+            className={`pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 ${lite ? '' : 'level-sparkle'} ${
               compact ? '-left-[7px] h-[14px] w-[14px]' : '-left-[9px] h-[17px] w-[17px]'
             }`}
             viewBox="0 0 18 18"
@@ -401,7 +408,7 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
             <circle cx="9" cy="9" r="2" fill="#fff9db" />
           </svg>
           <svg
-            className={`pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 level-sparkle-delay ${
+            className={`pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 ${lite ? '' : 'level-sparkle-delay'} ${
               compact ? '-right-[7px] h-[14px] w-[14px]' : '-right-[9px] h-[17px] w-[17px]'
             }`}
             viewBox="0 0 18 18"
@@ -758,21 +765,23 @@ export const TitleCrestBadge: React.FC<TitleCrestBadgeProps> = ({
             }`}
             style={{
               color: gm ? '#fff9db' : rank.accent,
-              textShadow: gm
-                ? '0 1px 0 #4a122e, 0 0 9px rgba(255,212,59,0.95)'
-                : isExec
-                  ? '0 1px 0 #051629, 0 0 8px rgba(102,217,232,0.85)'
-                  : isVip
-                    ? '0 1px 0 #052a21, 0 0 7px rgba(99,230,190,0.72)'
-                    : isSpecial
-                      ? `0 1px 0 #0d0814, 0 0 7px ${rank.glow}`
-                      : isLegend
-                        ? '0 1px 0 #1e0a3c, 0 0 8px rgba(192,132,252,0.9)'
-                        : isShogun
-                          ? '0 1px 0 #361306, 0 0 6px rgba(255,192,66,0.75)'
-                          : isMaster
-                            ? '0 1px 0 #2e0a12, 0 0 5px rgba(255,107,107,0.65)'
-                            : '0 1px 0 #0d0814',
+              textShadow: lite
+                ? '0 1px 0 #0d0814'
+                : gm
+                  ? '0 1px 0 #4a122e, 0 0 9px rgba(255,212,59,0.95)'
+                  : isExec
+                    ? '0 1px 0 #051629, 0 0 8px rgba(102,217,232,0.85)'
+                    : isVip
+                      ? '0 1px 0 #052a21, 0 0 7px rgba(99,230,190,0.72)'
+                      : isSpecial
+                        ? `0 1px 0 #0d0814, 0 0 7px ${rank.glow}`
+                        : isLegend
+                          ? '0 1px 0 #1e0a3c, 0 0 8px rgba(192,132,252,0.9)'
+                          : isShogun
+                            ? '0 1px 0 #361306, 0 0 6px rgba(255,192,66,0.75)'
+                            : isMaster
+                              ? '0 1px 0 #2e0a12, 0 0 5px rgba(255,107,107,0.65)'
+                              : '0 1px 0 #0d0814',
             }}
           >
             {rank.label.toUpperCase()}

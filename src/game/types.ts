@@ -184,7 +184,7 @@ export const MODE_LABELS: Record<GameMode, { title: string; subtitle: string }> 
     subtitle: `Capai ${SUMMIT_RUSH_TARGET}m sebelum waktu habis · Ambil jam +2.5d`,
   },
   duel: {
-    title: 'Duel Kembar',
+    title: 'Rank Liga',
     subtitle: `Balapan atas-bawah ke ${DUEL_SUMMIT_TARGET}m · Kena dahan pusing 1 detik`,
   },
 };

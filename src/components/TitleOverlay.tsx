@@ -425,7 +425,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           {MODES.map((m) => {
             const active = selectedMode === m;
             const shortLabel =
-              m === 'classic' ? 'Bayangan' : m === 'rush' ? 'Kilat Puncak' : 'Duel Kembar';
+              m === 'classic' ? 'Bayangan' : m === 'rush' ? 'Kilat Puncak' : 'Rank Liga';
             return (
               <button
                 key={m}

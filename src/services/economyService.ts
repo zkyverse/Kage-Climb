@@ -17,6 +17,14 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import {
+  clampBotCount,
+  clampBotMaxClassicScore,
+  clampBotMaxGuildLevel,
+  clampBotMaxLevel,
+  clampBotMaxTrophies,
+  clampBotMinRushTimeMs,
+} from '../game/bots';
 import { EmoteId, getEmoteDef } from '../game/emotes';
 import {
   BroadcastBannerConfig,
@@ -222,7 +230,12 @@ export function subscribeGlobalEvents(cb: (config: GlobalEventsConfig) => void):
         rawBotConfig && typeof rawBotConfig === 'object'
           ? {
               enabled: Boolean(rawBotConfig.enabled),
-              count: Math.max(0, Math.min(40, Math.floor(Number(rawBotConfig.count ?? 20)) || 0)),
+              count: clampBotCount(rawBotConfig.count),
+              maxClassicScore: clampBotMaxClassicScore(rawBotConfig.maxClassicScore),
+              minRushTimeMs: clampBotMinRushTimeMs(rawBotConfig.minRushTimeMs),
+              maxLevel: clampBotMaxLevel(rawBotConfig.maxLevel),
+              maxTrophies: clampBotMaxTrophies(rawBotConfig.maxTrophies),
+              maxGuildLevel: clampBotMaxGuildLevel(rawBotConfig.maxGuildLevel),
             }
           : null;
 
@@ -292,7 +305,12 @@ export async function updateGlobalEvents(
     botConfig: next.botConfig
       ? {
           enabled: Boolean(next.botConfig.enabled),
-          count: Math.max(0, Math.min(40, Math.floor(Number(next.botConfig.count)) || 0)),
+          count: clampBotCount(next.botConfig.count),
+          maxClassicScore: clampBotMaxClassicScore(next.botConfig.maxClassicScore),
+          minRushTimeMs: clampBotMinRushTimeMs(next.botConfig.minRushTimeMs),
+          maxLevel: clampBotMaxLevel(next.botConfig.maxLevel),
+          maxTrophies: clampBotMaxTrophies(next.botConfig.maxTrophies),
+          maxGuildLevel: clampBotMaxGuildLevel(next.botConfig.maxGuildLevel),
         }
       : null,
     bioEnabled: Boolean(next.bioEnabled),
@@ -1014,7 +1032,7 @@ export async function createRedeemCode(payload: {
     snowflakes: Math.max(0, Math.floor(payload.snowflakes || 0)),
     eventTokens: Math.max(0, Math.floor(payload.eventTokens || 0)),
     souls: Math.max(0, Math.floor(payload.souls || 0)),
-    skinId: payload.skinId ? payload.skinId.trim() : null,
+    skinId: payload.skinId && payload.skinId.trim() && payload.skinId.trim() !== 'default' ? payload.skinId.trim() : null,
     maxUses: 1000,
     usedCount: 0,
     expiresAtMs,

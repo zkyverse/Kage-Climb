@@ -3,11 +3,21 @@ import { getBotOnlineCount } from '../../game/bots';
 import { GlobalEventsConfig } from '../../game/events';
 import {
   PresenceEntry,
+  formatChatTime,
+  formatDuelInviteText,
   formatLastSeen,
   isPlayerOnline,
   isSameSenderAsPrevious,
+  parseDuelInviteText,
 } from '../../game/guild';
 import { PlayerProfile } from '../../services/authService';
+import {
+  DuelRoomData,
+  cancelDuelRoom,
+  createDuelRoom,
+  joinDuelRoomByCode,
+  subscribeDuelRoom,
+} from '../../services/gameCloudService';
 import {
   ChatMessageItem,
   FriendRequestItem,
@@ -24,10 +34,181 @@ import {
 } from '../../services/socialService';
 import { StyledNickname } from '../StyledNickname';
 
+interface FriendDuelInviteCardProps {
+  roomId: string;
+  mine: boolean;
+  profile: PlayerProfile;
+  friendName: string;
+  declined: boolean;
+  onDeclineLocal: () => void;
+  onDeclineSendText: () => void;
+  onEnterDuel?: (room: DuelRoomData) => void;
+}
+
+const FriendDuelInviteCard: React.FC<FriendDuelInviteCardProps> = ({
+  roomId,
+  mine,
+  profile,
+  friendName,
+  declined,
+  onDeclineLocal,
+  onDeclineSendText,
+  onEnterDuel,
+}) => {
+  const [room, setRoom] = useState<DuelRoomData | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionErr, setActionErr] = useState('');
+  const autoEnteredRef = useRef(false);
+  const sawWaitingRef = useRef(false);
+
+  useEffect(() => {
+    const unsub = subscribeDuelRoom(roomId, (next) => {
+      setLoaded(true);
+      setRoom(next);
+      if (next?.status === 'waiting') {
+        sawWaitingRef.current = true;
+      }
+      if (
+        next &&
+        (next.status === 'countdown' || next.status === 'playing') &&
+        sawWaitingRef.current &&
+        !autoEnteredRef.current &&
+        (next.hostUid === profile.uid || next.guestUid === profile.uid) &&
+        onEnterDuel
+      ) {
+        autoEnteredRef.current = true;
+        onEnterDuel(next);
+      }
+    });
+    return unsub;
+  }, [roomId, profile.uid, onEnterDuel]);
+
+  const handleCancel = async () => {
+    setActionErr('');
+    setActionBusy(true);
+    try {
+      await cancelDuelRoom(roomId);
+    } catch {
+      setActionErr('Gagal membatalkan tantangan.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleAccept = async () => {
+    setActionErr('');
+    setActionBusy(true);
+    try {
+      const joined = await joinDuelRoomByCode(
+        roomId,
+        profile.uid,
+        profile.username,
+        profile.equippedSkin ?? 'default'
+      );
+      autoEnteredRef.current = true;
+      onEnterDuel?.(joined);
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Tantangan sudah tidak aktif.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleDecline = () => {
+    onDeclineLocal();
+    onDeclineSendText();
+  };
+
+  const isWaiting = room?.status === 'waiting' && !declined;
+  const isActive = room && (room.status === 'countdown' || room.status === 'playing');
+  const isFinished = room?.status === 'finished';
+  const isCancelled = !loaded ? false : !room || room.status === 'cancelled' || declined;
+
+  return (
+    <div
+      className={`w-full max-w-[260px] border-2 px-3 py-2.5 text-left ${
+        isWaiting
+          ? 'border-[#ffd43b] bg-[#2a1d36]'
+          : isActive
+            ? 'border-[#69db7c] bg-[#162d24]'
+            : 'border-[#3f3159] bg-[#1c142b]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-pixel text-[9px] text-[#ffd43b]">⚔️ DUEL SAHABAT</span>
+        <span className="text-[9px] font-bold text-[#9be9a8]">Tanpa Trofi · +EXP</span>
+      </div>
+      <p className="mt-1 text-[11px] font-semibold text-[#f8efd4]">
+        {mine ? `Kamu menantang ${friendName}` : `${friendName} menantangmu duel!`}
+      </p>
+
+      {!loaded ? (
+        <p className="mt-1.5 text-[10px] text-[#b8a5cc]">Memuat status tantangan...</p>
+      ) : isWaiting ? (
+        <div className="mt-2 flex flex-col gap-1.5">
+          {mine ? (
+            <>
+              <span className="text-[10px] text-[#ffe066]">Menunggu {friendName} menerima...</span>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void handleCancel()}
+                className="pixel-btn font-pixel w-full cursor-pointer bg-[#5c222e] py-1.5 text-[9px] text-[#ffc9c9]"
+              >
+                {actionBusy ? '...' : 'BATALKAN TANTANGAN'}
+              </button>
+            </>
+          ) : (
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => void handleAccept()}
+                className="pixel-btn font-pixel flex-1 cursor-pointer bg-[#2b8a3e] py-1.5 text-[9px] text-white"
+              >
+                {actionBusy ? '...' : 'TERIMA & MAIN'}
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleDecline}
+                className="cursor-pointer border border-[#5c222e] bg-[#2a1622] px-2.5 py-1.5 text-[10px] font-bold text-[#ff8787]"
+              >
+                TOLAK
+              </button>
+            </div>
+          )}
+        </div>
+      ) : isActive && room ? (
+        <div className="mt-2 flex flex-col gap-1.5">
+          <span className="text-[10px] font-bold text-[#8ce99a]">Pertandingan dimulai!</span>
+          <button
+            type="button"
+            onClick={() => onEnterDuel?.(room)}
+            className="pixel-btn font-pixel w-full cursor-pointer bg-[#2b8a3e] py-1.5 text-[9px] text-white"
+          >
+            MASUK ARENA
+          </button>
+        </div>
+      ) : isFinished ? (
+        <p className="mt-1.5 text-[10px] font-semibold text-[#a795b8]">Duel selesai.</p>
+      ) : isCancelled ? (
+        <p className="mt-1.5 text-[10px] font-semibold text-[#ff8787]">
+          {declined ? 'Tantangan ditolak.' : 'Tantangan dibatalkan.'}
+        </p>
+      ) : null}
+
+      {actionErr && <p className="mt-1 text-[10px] font-semibold text-[#ff8787]">{actionErr}</p>}
+    </div>
+  );
+};
+
 interface FriendsTabProps {
   profile: PlayerProfile;
   eventsConfig?: GlobalEventsConfig;
   unreadByPair?: Record<string, number>;
+  onStartFriendDuel?: (room: DuelRoomData) => void;
   onInspectPlayer?: (target: { uid?: string; ninjaId?: string }) => void;
 }
 
@@ -35,6 +216,7 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
   profile,
   eventsConfig,
   unreadByPair = {},
+  onStartFriendDuel,
   onInspectPlayer,
 }) => {
   const [targetId, setTargetId] = useState('');
@@ -44,6 +226,8 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [challengeBusy, setChallengeBusy] = useState(false);
+  const [declinedInviteIds, setDeclinedInviteIds] = useState<Record<string, boolean>>({});
   const [infoMsg, setInfoMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [presenceMap, setPresenceMap] = useState<Record<string, PresenceEntry>>({});
@@ -149,6 +333,25 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
     }
   };
 
+  const handleSendChallenge = async () => {
+    if (!activeFriend || challengeBusy) return;
+    setErrorMsg('');
+    setChallengeBusy(true);
+    try {
+      const room = await createDuelRoom(
+        profile.uid,
+        profile.username,
+        false,
+        profile.equippedSkin ?? 'default'
+      );
+      await sendFriendMessage(activeFriend.pairId, profile, formatDuelInviteText(room.roomId));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim tantangan duel.');
+    } finally {
+      setChallengeBusy(false);
+    }
+  };
+
   if (activeFriend) {
     const friendEntry = presenceMap[activeFriend.friendUid];
     const friendOnline = isPlayerOnline(
@@ -195,7 +398,14 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
               </div>
             </div>
           </div>
-          <span className="shrink-0 text-[10px] font-semibold text-[#8ce99a]">Chat Pribadi</span>
+          <button
+            type="button"
+            disabled={challengeBusy}
+            onClick={() => void handleSendChallenge()}
+            className="pixel-btn font-pixel shrink-0 cursor-pointer bg-[#2b8a3e] px-2.5 py-1.5 text-[9px] text-white whitespace-nowrap"
+          >
+            {challengeBusy ? '...' : '⚔ TANTANG'}
+          </button>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-2 border-[#3b242e] bg-[#140e21] p-2.5">
@@ -208,6 +418,8 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
               {messages.map((m, idx) => {
                 const mine = m.senderUid === profile.uid;
                 const sameAsPrev = isSameSenderAsPrevious(messages, idx);
+                const inviteRoomId = parseDuelInviteText(m.text);
+                const timeLabel = formatChatTime(m.createdAtMs, nowMs);
                 return (
                   <div
                     key={m.id}
@@ -230,15 +442,41 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
                         )}
                       </span>
                     )}
-                    <div
-                      className={`max-w-[82%] break-words px-2.5 py-1.5 text-xs ${
-                        mine
-                          ? 'border border-[#d4a359] bg-[#4a2634] text-[#fff9e6]'
-                          : 'border border-[#3f3159] bg-[#241a38] text-[#f1e9fa]'
-                      }`}
-                    >
-                      {m.text}
-                    </div>
+                    {inviteRoomId ? (
+                      <FriendDuelInviteCard
+                        roomId={inviteRoomId}
+                        mine={mine}
+                        profile={profile}
+                        friendName={activeFriend.friendName}
+                        declined={Boolean(declinedInviteIds[inviteRoomId])}
+                        onDeclineLocal={() =>
+                          setDeclinedInviteIds((prev) => ({ ...prev, [inviteRoomId]: true }))
+                        }
+                        onDeclineSendText={() => {
+                          void sendFriendMessage(
+                            activeFriend.pairId,
+                            profile,
+                            'Tantangan duel ditolak.'
+                          ).catch(() => undefined);
+                        }}
+                        onEnterDuel={onStartFriendDuel}
+                      />
+                    ) : (
+                      <div
+                        className={`max-w-[82%] break-words px-2.5 py-1.5 text-xs ${
+                          mine
+                            ? 'border border-[#d4a359] bg-[#4a2634] text-[#fff9e6]'
+                            : 'border border-[#3f3159] bg-[#241a38] text-[#f1e9fa]'
+                        }`}
+                      >
+                        {m.text}
+                      </div>
+                    )}
+                    {timeLabel && (
+                      <span className="mt-0.5 text-[9px] font-medium text-[#9c8ab0] tabular-nums">
+                        {timeLabel}
+                      </span>
+                    )}
                   </div>
                 );
               })}

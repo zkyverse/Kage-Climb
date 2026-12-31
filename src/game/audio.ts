@@ -16,12 +16,6 @@ export const BGM_TRACKS: BgmTrackDef[] = [
     url: '/assets/aistudio/backsound_kage_climb_3af1a7d1.mp3',
   },
   {
-    id: 'mice_on_venus',
-    label: 'Mice on Venus',
-    subtitle: 'Tenang & atmosferik',
-    url: '/assets/aistudio/1-11._Mice_on_Venus_febca660.mp3',
-  },
-  {
     id: 'victory',
     label: 'Victory ~ All Aspects',
     subtitle: 'Semangat & penuh energi',

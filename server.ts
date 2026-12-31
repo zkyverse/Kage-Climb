@@ -241,7 +241,7 @@ async function handleTelegramWebhook(req: Request, res: Response): Promise<void>
     '',
     'Siap panjat pohon bambu tercepat di <b>Kage Climb</b>?',
     '• Mode Bayangan &amp; Kilat Puncak',
-    '• Duel Kembar online &amp; Perang Guild',
+    '• Rank Liga online &amp; Perang Guild',
     '• Papan skor musiman &amp; event seru',
     '',
     'Tekan tombol di bawah untuk langsung mulai bermain!',

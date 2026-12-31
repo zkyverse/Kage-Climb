@@ -662,11 +662,16 @@ service cloud.firestore {
         (!('snowResetEpoch' in incoming()) || (incoming().snowResetEpoch is number && incoming().snowResetEpoch >= 0 && incoming().snowResetEpoch <= 100000)) &&
         (!('botConfig' in incoming()) || incoming().botConfig == null || (
           incoming().botConfig is map &&
-          incoming().botConfig.keys().hasOnly(['enabled', 'count']) &&
+          incoming().botConfig.keys().hasOnly(['enabled', 'count', 'maxClassicScore', 'minRushTimeMs', 'maxLevel', 'maxTrophies', 'maxGuildLevel']) &&
           incoming().botConfig.enabled is bool &&
           incoming().botConfig.count is number &&
           incoming().botConfig.count >= 0 &&
-          incoming().botConfig.count <= 40
+          incoming().botConfig.count <= 40 &&
+          (!('maxClassicScore' in incoming().botConfig) || (incoming().botConfig.maxClassicScore is number && incoming().botConfig.maxClassicScore >= 500 && incoming().botConfig.maxClassicScore <= 50000)) &&
+          (!('minRushTimeMs' in incoming().botConfig) || (incoming().botConfig.minRushTimeMs is number && incoming().botConfig.minRushTimeMs >= 10000 && incoming().botConfig.minRushTimeMs <= 60000)) &&
+          (!('maxLevel' in incoming().botConfig) || (incoming().botConfig.maxLevel is number && incoming().botConfig.maxLevel >= 5 && incoming().botConfig.maxLevel <= 100)) &&
+          (!('maxTrophies' in incoming().botConfig) || (incoming().botConfig.maxTrophies is number && incoming().botConfig.maxTrophies >= 100 && incoming().botConfig.maxTrophies <= 5000)) &&
+          (!('maxGuildLevel' in incoming().botConfig) || (incoming().botConfig.maxGuildLevel is number && incoming().botConfig.maxGuildLevel >= 2 && incoming().botConfig.maxGuildLevel <= 25))
         ));
       allow update: if configId == 'events' && (
         (
@@ -686,11 +691,16 @@ service cloud.firestore {
           (!('snowResetEpoch' in incoming()) || (incoming().snowResetEpoch is number && incoming().snowResetEpoch >= 0 && incoming().snowResetEpoch <= 100000)) &&
           (!('botConfig' in incoming()) || incoming().botConfig == null || (
             incoming().botConfig is map &&
-            incoming().botConfig.keys().hasOnly(['enabled', 'count']) &&
+            incoming().botConfig.keys().hasOnly(['enabled', 'count', 'maxClassicScore', 'minRushTimeMs', 'maxLevel', 'maxTrophies', 'maxGuildLevel']) &&
             incoming().botConfig.enabled is bool &&
             incoming().botConfig.count is number &&
             incoming().botConfig.count >= 0 &&
-            incoming().botConfig.count <= 40
+            incoming().botConfig.count <= 40 &&
+            (!('maxClassicScore' in incoming().botConfig) || (incoming().botConfig.maxClassicScore is number && incoming().botConfig.maxClassicScore >= 500 && incoming().botConfig.maxClassicScore <= 50000)) &&
+            (!('minRushTimeMs' in incoming().botConfig) || (incoming().botConfig.minRushTimeMs is number && incoming().botConfig.minRushTimeMs >= 10000 && incoming().botConfig.minRushTimeMs <= 60000)) &&
+            (!('maxLevel' in incoming().botConfig) || (incoming().botConfig.maxLevel is number && incoming().botConfig.maxLevel >= 5 && incoming().botConfig.maxLevel <= 100)) &&
+            (!('maxTrophies' in incoming().botConfig) || (incoming().botConfig.maxTrophies is number && incoming().botConfig.maxTrophies >= 100 && incoming().botConfig.maxTrophies <= 5000)) &&
+            (!('maxGuildLevel' in incoming().botConfig) || (incoming().botConfig.maxGuildLevel is number && incoming().botConfig.maxGuildLevel >= 2 && incoming().botConfig.maxGuildLevel <= 25))
           ))
         ) ||
         (

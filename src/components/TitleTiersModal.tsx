@@ -53,7 +53,7 @@ export const TitleTiersModal: React.FC<TitleTiersModalProps> = ({ profile, onClo
           {/* Trophy Rank Tiers */}
           <div className="flex flex-col gap-1.5">
             <h3 className="font-pixel text-[9px] text-[#d4a359]">
-              GELAR TROFI DUEL KEMBAR
+              GELAR TROFI RANK LIGA
             </h3>
             <div className="flex flex-col gap-2">
               {TITLE_TIERS.map((tier) => {

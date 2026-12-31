@@ -33,11 +33,13 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
+  const [searchSecondsLeft, setSearchSecondsLeft] = useState(20);
 
   // Listen for opponent joining while waiting in a room
   useEffect(() => {
     if (!waitingRoom) return;
     let entered = false;
+    setSearchSecondsLeft(20);
     const unsub = subscribeDuelRoom(waitingRoom.roomId, (nextRoom) => {
       if (!nextRoom || entered) return;
       if (nextRoom.status === 'countdown' || nextRoom.status === 'playing') {
@@ -90,9 +92,27 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
       }, waitPlan.delayMs);
     }
 
+    let countdownInterval: number | null = null;
+    if (waitingRoom.isPublicMatchmaking) {
+      const deadlineMs = Date.now() + 20_000;
+      countdownInterval = window.setInterval(() => {
+        if (entered) return;
+        const left = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+        setSearchSecondsLeft(left);
+        if (left <= 0) {
+          entered = true;
+          if (botTimer !== null) window.clearTimeout(botTimer);
+          void cancelDuelRoom(waitingRoom.roomId).catch(() => undefined);
+          setWaitingRoom(null);
+          setErrorMsg('Belum ada lawan ditemukan saat ini. Tutup lalu coba cari lagi!');
+        }
+      }, 250);
+    }
+
     return () => {
       unsub();
       if (botTimer !== null) window.clearTimeout(botTimer);
+      if (countdownInterval !== null) window.clearInterval(countdownInterval);
     };
   }, [waitingRoom, botConfig, profile, onEnterDuel]);
 
@@ -198,7 +218,7 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
         <div className="flex items-center justify-between border-b-2 border-[#3b242e] pb-3">
           <div>
             <h2 id="duel-lobby-title" className="font-pixel text-sm sm:text-base text-[#ffd43b]">
-              DUEL KEMBAR
+              RANK LIGA
             </h2>
             <p className="mt-1 text-xs text-[#cbb9d9]">
               Balapan ke {DUEL_SUMMIT_TARGET}m · Kena dahan pusing 1 detik
@@ -219,7 +239,7 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
         {!profile ? (
           <div className="flex flex-col items-center gap-3 py-6 text-center">
             <p className="text-sm font-semibold text-[#f8efd4]">
-              Masuk terlebih dahulu untuk bermain Duel Kembar online!
+              Masuk terlebih dahulu untuk bermain Rank Liga online!
             </p>
             <button
               type="button"
@@ -230,41 +250,74 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
             </button>
           </div>
         ) : waitingRoom ? (
-          <div className="flex flex-col items-center gap-4 py-4 text-center">
-            <p className="text-sm font-semibold text-[#f8efd4]">
-              {waitingRoom.isPublicMatchmaking
-                ? 'Mencari ninja lawan secara acak...'
-                : 'Menunggu teman bergabung ke room:'}
-            </p>
-            <div className="flex items-center gap-2 border-2 border-[#d4a359] bg-[#160f24] px-5 py-3">
-              <span className="font-pixel text-2xl tracking-[0.22em] text-[#ffd43b]">
-                {waitingRoom.roomId}
+          waitingRoom.isPublicMatchmaking ? (
+            <div className="flex flex-col items-center gap-4 py-5 text-center">
+              <p className="text-sm font-semibold text-[#f8efd4]">
+                Mencari lawan Rank Liga...
+              </p>
+              <div className="flex h-24 w-24 flex-col items-center justify-center border-2 border-[#ffd43b] bg-[#160f24]">
+                <span className="font-pixel text-3xl tabular-nums text-[#ffd43b]">
+                  {searchSecondsLeft}
+                </span>
+                <span className="mt-1 text-[10px] font-bold uppercase text-[#cbb9d9]">
+                  detik
+                </span>
+              </div>
+              <div className="h-2 w-full max-w-[240px] overflow-hidden border border-[#d4a359] bg-[#160f24]">
+                <div
+                  className="h-full bg-[#ffd43b] transition-all duration-200"
+                  style={{ width: `${Math.max(0, Math.min(100, (searchSecondsLeft / 20) * 100))}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-[#a795b8]">
+                Menang +20 Trofi &amp; +3 Crystal · Kalah -10 Trofi
+              </p>
+              <button
+                type="button"
+                onClick={handleCancelWaiting}
+                className="cursor-pointer text-xs font-semibold text-[#ff8787] underline underline-offset-4"
+              >
+                Batalkan &amp; kembali
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-4 py-4 text-center">
+              <p className="text-sm font-semibold text-[#f8efd4]">
+                Menunggu teman bergabung ke room:
+              </p>
+              <span className="border border-[#69db7c]/60 bg-[#162d24] px-2.5 py-0.5 text-[10px] font-bold text-[#8ce99a]">
+                Duel Sahabat · Tanpa Trofi · +EXP
               </span>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex items-center gap-2 border-2 border-[#d4a359] bg-[#160f24] px-5 py-3">
+                <span className="font-pixel text-2xl tracking-[0.22em] text-[#ffd43b]">
+                  {waitingRoom.roomId}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  className="pixel-btn cursor-pointer bg-[#2a213d] px-4 py-2 text-xs font-bold text-[#ffe066]"
+                >
+                  {copied ? 'Kode disalin!' : 'Salin Kode Room'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenFriendChat}
+                  className="pixel-btn cursor-pointer bg-[#2e1e47] px-4 py-2 text-xs font-bold text-[#e5dbff]"
+                >
+                  Chat Teman
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={handleCopyCode}
-                className="pixel-btn cursor-pointer bg-[#2a213d] px-4 py-2 text-xs font-bold text-[#ffe066]"
+                onClick={handleCancelWaiting}
+                className="cursor-pointer text-xs font-semibold text-[#ff8787] underline underline-offset-4"
               >
-                {copied ? 'Kode disalin!' : 'Salin Kode Room'}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenFriendChat}
-                className="pixel-btn cursor-pointer bg-[#2e1e47] px-4 py-2 text-xs font-bold text-[#e5dbff]"
-              >
-                Chat Teman
+                Batalkan &amp; kembali
               </button>
             </div>
-            <button
-              type="button"
-              onClick={handleCancelWaiting}
-              className="cursor-pointer text-xs font-semibold text-[#ff8787] underline underline-offset-4"
-            >
-              Batalkan & kembali
-            </button>
-          </div>
+          )
         ) : (
           <div className="flex flex-col gap-3">
             <button
@@ -273,7 +326,7 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
               onClick={handleQuickMatch}
               className="pixel-btn font-pixel w-full cursor-pointer bg-[#d93829] py-3.5 text-xs text-[#fff9e6]"
             >
-              {busy ? 'MENCARI...' : 'CARI LAWAN'}
+              {busy ? 'MENCARI...' : 'CARI LAWAN (RANK LIGA)'}
             </button>
 
             <button
@@ -282,7 +335,7 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
               onClick={handleCreateRoom}
               className="pixel-btn font-pixel w-full cursor-pointer bg-[#2b8a3e] py-3 text-xs text-white"
             >
-              BUAT ROOM
+              BUAT ROOM (TANPA TROFI)
             </button>
 
             <div className="flex items-center gap-2 text-[11px] text-[#a795b8]">

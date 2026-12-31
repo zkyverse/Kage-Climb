@@ -137,6 +137,12 @@ export default function App() {
   const [banRecord, setBanRecord] = useState<BanRecord | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [eventTickNow, setEventTickNow] = useState(() => Date.now());
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('autostart') !== '1';
+  });
+  const [splashProgress, setSplashProgress] = useState(14);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   const [cloudClassic, setCloudClassic] = useState<LeaderboardEntry[]>([]);
   const [cloudRush, setCloudRush] = useState<RushLeaderboardEntry[]>([]);
@@ -228,6 +234,25 @@ export default function App() {
     });
     return unsub;
   }, []);
+
+  // Splash loading bar ("Memuat data...") shown for ~4s on app open
+  useEffect(() => {
+    if (!showSplash) return;
+    const t1 = window.setTimeout(() => setSplashProgress(22), 400);
+    const t2 = window.setTimeout(() => setSplashProgress(48), 1200);
+    const t3 = window.setTimeout(() => setSplashProgress(74), 2200);
+    const t4 = window.setTimeout(() => setSplashProgress(92), 3100);
+    const t5 = window.setTimeout(() => setSplashProgress(100), 3600);
+    const done = window.setTimeout(() => setShowSplash(false), 4000);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.clearTimeout(t4);
+      window.clearTimeout(t5);
+      window.clearTimeout(done);
+    };
+  }, [showSplash]);
 
   // Subscribe to GM global events config, custom skins registry & refresh WIB clock every 30s
   useEffect(() => {
@@ -812,6 +837,86 @@ export default function App() {
     buyingQrisItem,
   ]);
 
+  // Mobile hardware / browser Back button handler:
+  // Closes open modal back to lobby first; pressing Back again in lobby asks "Yakin keluar dari game?"
+  const backStateRef = useRef({
+    inDuel,
+    hudPhase: hud.phase,
+    buyingQrisItem: Boolean(buyingQrisItem),
+    inspectTarget: Boolean(inspectTarget),
+    showAuthModal,
+    showGmPanel,
+    showTitleTiersModal,
+    showShopModal,
+    showEventModal,
+    showSocialModal,
+    showLeaderboard,
+    showDuelLobby,
+    showExitConfirm,
+  });
+  backStateRef.current = {
+    inDuel,
+    hudPhase: hud.phase,
+    buyingQrisItem: Boolean(buyingQrisItem),
+    inspectTarget: Boolean(inspectTarget),
+    showAuthModal,
+    showGmPanel,
+    showTitleTiersModal,
+    showShopModal,
+    showEventModal,
+    showSocialModal,
+    showLeaderboard,
+    showDuelLobby,
+    showExitConfirm,
+  };
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.history.state || !window.history.state.kageRoot) {
+      window.history.pushState({ kageRoot: true }, '');
+    }
+    const onPopState = () => {
+      const s = backStateRef.current;
+      if (s.showExitConfirm) {
+        setShowExitConfirm(false);
+        window.history.pushState({ kageRoot: true }, '');
+        return;
+      }
+      if (s.buyingQrisItem) {
+        setBuyingQrisItem(null);
+      } else if (s.inspectTarget) {
+        setInspectTarget(null);
+      } else if (s.showAuthModal) {
+        setShowAuthModal(false);
+      } else if (s.showGmPanel) {
+        setShowGmPanel(false);
+      } else if (s.showTitleTiersModal) {
+        setShowTitleTiersModal(false);
+      } else if (s.showShopModal) {
+        setShowShopModal(false);
+      } else if (s.showEventModal) {
+        setShowEventModal(false);
+      } else if (s.showSocialModal) {
+        setShowSocialModal(false);
+        setSocialFromDuelLobby(false);
+      } else if (s.showLeaderboard) {
+        setShowLeaderboard(false);
+      } else if (s.showDuelLobby) {
+        setShowDuelLobby(false);
+      } else if (s.inDuel) {
+        // Ignore raw back while duel active — player uses exit button inside arena
+      } else if (s.hudPhase === 'playing') {
+        engineRef.current?.togglePause();
+      } else if (s.hudPhase === 'paused' || s.hudPhase === 'gameover' || s.hudPhase === 'victory') {
+        engineRef.current?.goToTitle();
+      } else {
+        setShowExitConfirm(true);
+      }
+      window.history.pushState({ kageRoot: true }, '');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const handleStart = useCallback(() => {
     if (selectedMode === 'duel') {
       setShowDuelLobby(true);
@@ -1165,6 +1270,13 @@ export default function App() {
             setActiveWarContext(ctx);
             setActiveDuelRoom(room);
           }}
+          onStartFriendDuel={(room) => {
+            setShowSocialModal(false);
+            setSocialFromDuelLobby(false);
+            setShowDuelLobby(false);
+            setActiveWarContext(null);
+            setActiveDuelRoom(room);
+          }}
           onInspectPlayer={(target) =>
             setInspectTarget({ ...target, isSelf: Boolean(target.uid && target.uid === profile?.uid) })
           }
@@ -1315,7 +1427,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Duel Kembar Fullscreen Overlay — solo canvas remains alive underneath */}
+      {/* Rank Liga / Duel Sahabat Fullscreen Overlay — solo canvas remains alive underneath */}
       {inDuel && activeDuelRoom && profile && (
         <DuelArena
           room={activeDuelRoom}
@@ -1343,6 +1455,83 @@ export default function App() {
             engineRef.current?.goToTitle();
           }}
         />
+      )}
+
+      {/* Retro Splash Loading Screen */}
+      {showSplash && (
+        <div
+          className="fixed inset-0 z-[120] flex flex-col items-center justify-center gap-5 bg-[#162333] p-6 text-center"
+          role="status"
+          aria-live="polite"
+        >
+          <img
+            src="/pwa-192x192.png"
+            alt="Logo Kage Climb"
+            className="h-28 w-28 rounded-2xl border-2 border-[#d4a359] shadow-2xl"
+          />
+          <div>
+            <h1 className="font-pixel text-lg sm:text-xl tracking-wider text-[#ffd43b]">
+              KAGE CLIMB
+            </h1>
+            <p className="mt-2 text-xs font-semibold text-[#e6d5b8]">
+              Memuat data permainan...
+            </p>
+          </div>
+          <div className="h-3 w-56 overflow-hidden border-2 border-[#d4a359] bg-[#0e1722] p-0.5">
+            <div
+              className="h-full bg-[#ffd43b] transition-all duration-300"
+              style={{ width: `${splashProgress}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Back Button Exit Confirmation Dialog */}
+      {showExitConfirm && (
+        <div
+          className="fixed inset-0 z-[115] flex items-center justify-center bg-[#0d0816]/85 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exit-confirm-title"
+        >
+          <div className="pixel-panel flex w-full max-w-xs flex-col items-center gap-4 p-5 text-center">
+            <img
+              src="/pwa-192x192.png"
+              alt="Kage Climb"
+              className="h-14 w-14 rounded-xl border-2 border-[#d4a359]"
+            />
+            <h2 id="exit-confirm-title" className="font-pixel text-xs leading-relaxed text-[#ffd43b]">
+              Yakin keluar dari game?
+            </h2>
+            <p className="text-[11px] text-[#cbb9d9]">
+              Progres skormu yang sudah tersimpan tetap aman.
+            </p>
+            <div className="flex w-full gap-2">
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                className="pixel-btn font-pixel flex-1 cursor-pointer bg-[#2b8a3e] py-2.5 text-[10px] text-white"
+              >
+                BATAL
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExitConfirm(false);
+                  const tg = (window as unknown as { Telegram?: { WebApp?: { close?: () => void } } }).Telegram?.WebApp;
+                  if (tg?.close) {
+                    tg.close();
+                  } else {
+                    window.history.go(-2);
+                  }
+                }}
+                className="pixel-btn font-pixel flex-1 cursor-pointer bg-[#d93829] py-2.5 text-[10px] text-white"
+              >
+                KELUAR
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );

@@ -21,7 +21,28 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { BGM_TRACKS } from '../game/audio';
-import { DEFAULT_BOT_CONFIG, MAX_BOT_COUNT, clampBotCount } from '../game/bots';
+import {
+  DEFAULT_BOT_CONFIG,
+  DEFAULT_BOT_MAX_CLASSIC,
+  DEFAULT_BOT_MAX_GUILD_LEVEL,
+  DEFAULT_BOT_MAX_LEVEL,
+  DEFAULT_BOT_MAX_TROPHIES,
+  DEFAULT_BOT_MIN_RUSH_MS,
+  MAX_BOT_COUNT,
+  clampBotCount,
+  clampBotMaxClassicScore,
+  clampBotMaxGuildLevel,
+  clampBotMaxLevel,
+  clampBotMaxTrophies,
+  clampBotMinRushTimeMs,
+} from '../game/bots';
+import {
+  PresenceEntry,
+  formatLastSeen,
+  isPlayerOnline,
+} from '../game/guild';
+import { fetchPlayerInspectByUid } from '../services/playerInspectService';
+import { subscribePresenceMap } from '../services/socialService';
 import {
   GlobalEventsConfig,
   GuildMissionConfig,
@@ -280,11 +301,82 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const [botCount, setBotCount] = useState<number>(
     clampBotCount(eventsConfig.botConfig?.count ?? DEFAULT_BOT_CONFIG.count)
   );
+  const [botMaxClassic, setBotMaxClassic] = useState<number>(
+    clampBotMaxClassicScore(eventsConfig.botConfig?.maxClassicScore ?? DEFAULT_BOT_MAX_CLASSIC)
+  );
+  const [botMinRushSec, setBotMinRushSec] = useState<number>(
+    Number(
+      (clampBotMinRushTimeMs(eventsConfig.botConfig?.minRushTimeMs ?? DEFAULT_BOT_MIN_RUSH_MS) / 1000).toFixed(2)
+    )
+  );
+  const [botMaxLevel, setBotMaxLevel] = useState<number>(
+    clampBotMaxLevel(eventsConfig.botConfig?.maxLevel ?? DEFAULT_BOT_MAX_LEVEL)
+  );
+  const [botMaxTrophies, setBotMaxTrophies] = useState<number>(
+    clampBotMaxTrophies(eventsConfig.botConfig?.maxTrophies ?? DEFAULT_BOT_MAX_TROPHIES)
+  );
+  const [botMaxGuildLevel, setBotMaxGuildLevel] = useState<number>(
+    clampBotMaxGuildLevel(eventsConfig.botConfig?.maxGuildLevel ?? DEFAULT_BOT_MAX_GUILD_LEVEL)
+  );
 
   useEffect(() => {
     setBotEnabled(Boolean(eventsConfig.botConfig?.enabled));
     setBotCount(clampBotCount(eventsConfig.botConfig?.count ?? DEFAULT_BOT_CONFIG.count));
-  }, [eventsConfig.botConfig?.enabled, eventsConfig.botConfig?.count]);
+    setBotMaxClassic(
+      clampBotMaxClassicScore(eventsConfig.botConfig?.maxClassicScore ?? DEFAULT_BOT_MAX_CLASSIC)
+    );
+    setBotMinRushSec(
+      Number(
+        (clampBotMinRushTimeMs(eventsConfig.botConfig?.minRushTimeMs ?? DEFAULT_BOT_MIN_RUSH_MS) / 1000).toFixed(2)
+      )
+    );
+    setBotMaxLevel(clampBotMaxLevel(eventsConfig.botConfig?.maxLevel ?? DEFAULT_BOT_MAX_LEVEL));
+    setBotMaxTrophies(
+      clampBotMaxTrophies(eventsConfig.botConfig?.maxTrophies ?? DEFAULT_BOT_MAX_TROPHIES)
+    );
+    setBotMaxGuildLevel(
+      clampBotMaxGuildLevel(eventsConfig.botConfig?.maxGuildLevel ?? DEFAULT_BOT_MAX_GUILD_LEVEL)
+    );
+  }, [
+    eventsConfig.botConfig?.enabled,
+    eventsConfig.botConfig?.count,
+    eventsConfig.botConfig?.maxClassicScore,
+    eventsConfig.botConfig?.minRushTimeMs,
+    eventsConfig.botConfig?.maxLevel,
+    eventsConfig.botConfig?.maxTrophies,
+    eventsConfig.botConfig?.maxGuildLevel,
+  ]);
+
+  // Real player activity overview (presence collection + cached usernames)
+  const [gmPresenceMap, setGmPresenceMap] = useState<Record<string, PresenceEntry>>({});
+  const [gmTotalPlayers, setGmTotalPlayers] = useState(0);
+  const [gmPresenceNames, setGmPresenceNames] = useState<Record<string, string>>({});
+  const fetchedPresenceUidsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!open || isCoGmOnly) return;
+    const unsub = subscribePresenceMap((map, total) => {
+      setGmPresenceMap(map);
+      setGmTotalPlayers(total);
+      const topRecent = Object.entries(map)
+        .sort((a, b) => b[1].lastSeenAtMs - a[1].lastSeenAtMs)
+        .slice(0, 35);
+      for (const [uid] of topRecent) {
+        if (fetchedPresenceUidsRef.current.has(uid)) continue;
+        fetchedPresenceUidsRef.current.add(uid);
+        void fetchPlayerInspectByUid(uid)
+          .then((info) => {
+            if (info?.username) {
+              setGmPresenceNames((prev) =>
+                prev[uid] === info.username ? prev : { ...prev, [uid]: info.username }
+              );
+            }
+          })
+          .catch(() => undefined);
+      }
+    });
+    return unsub;
+  }, [open, isCoGmOnly]);
 
   // Guild mission form state
   const [missionTitle, setMissionTitle] = useState(
@@ -1263,7 +1355,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     </button>
                   </div>
                   <p className="text-[10px] leading-relaxed text-[#cbb6e2]">
-                    Merotasi 211 pemain dengan gaya nama acak &amp; natural di 4 papan skor (Kilat, Bayangan, Level naik pelan hingga Lv.25, &amp; Trofi) plus 14 guild bervariasi (Lv.5–10). Skor musim naik stabil (tidak pernah turun mid-season), skin ikut berganti sesekali, dan di <strong className="text-[#ffe066]">Duel Kembar</strong> waktu tunggu acak 5–15 detik dengan skill sesuai tier. Pemain asli selalu diutamakan!
+                    Merotasi 211 pemain dengan gaya nama acak &amp; natural di 4 papan skor (Kilat, Bayangan, Level naik pelan sesuai batas, &amp; Trofi) plus 14 guild bervariasi. Skor musim naik stabil (tidak pernah turun mid-season) hingga batas maksimal yang kamu atur, dan di <strong className="text-[#ffe066]">Rank Liga</strong> waktu tunggu maksimal 20 detik dengan skill sesuai tier.
                   </p>
                   <div className="flex items-center gap-3">
                     <label htmlFor="gm-bot-count" className="text-[10px] font-bold text-[#d0ebff] whitespace-nowrap">
@@ -1279,6 +1371,67 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                       className="flex-1 accent-[#74c0fc]"
                     />
                   </div>
+                  <div className="grid grid-cols-2 gap-2 text-[10px]">
+                    <label className="space-y-0.5">
+                      <span className="font-semibold text-[#ffd43b]">Maks Skor Bayangan</span>
+                      <input
+                        type="number"
+                        min={500}
+                        max={50000}
+                        value={botMaxClassic}
+                        onChange={(e) => setBotMaxClassic(Number(e.target.value) || 0)}
+                        className="w-full rounded border border-white/20 bg-[#120820] px-2 py-1 text-xs text-white"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="font-semibold text-[#8ce99a]">Kilat Tercepat (dtk)</span>
+                      <input
+                        type="number"
+                        min={10}
+                        max={60}
+                        step={0.1}
+                        value={botMinRushSec}
+                        onChange={(e) => setBotMinRushSec(Number(e.target.value) || 0)}
+                        className="w-full rounded border border-white/20 bg-[#120820] px-2 py-1 text-xs text-white"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="font-semibold text-[#63e6be]">Maks Level Bot</span>
+                      <input
+                        type="number"
+                        min={5}
+                        max={100}
+                        value={botMaxLevel}
+                        onChange={(e) => setBotMaxLevel(Number(e.target.value) || 0)}
+                        className="w-full rounded border border-white/20 bg-[#120820] px-2 py-1 text-xs text-white"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="font-semibold text-[#ffe066]">Maks Trofi Bot</span>
+                      <input
+                        type="number"
+                        min={100}
+                        max={5000}
+                        value={botMaxTrophies}
+                        onChange={(e) => setBotMaxTrophies(Number(e.target.value) || 0)}
+                        className="w-full rounded border border-white/20 bg-[#120820] px-2 py-1 text-xs text-white"
+                      />
+                    </label>
+                    <label className="col-span-2 space-y-0.5">
+                      <span className="font-semibold text-[#74c0fc]">Maks Lv. Guild Bot</span>
+                      <input
+                        type="number"
+                        min={2}
+                        max={25}
+                        value={botMaxGuildLevel}
+                        onChange={(e) => setBotMaxGuildLevel(Number(e.target.value) || 0)}
+                        className="w-full rounded border border-white/20 bg-[#120820] px-2 py-1 text-xs text-white"
+                      />
+                    </label>
+                  </div>
+                  <p className="text-[9.5px] text-[#9ec5fe]">
+                    Info Kilat: makin kecil detik (mis. 13.5 dtk), makin cepat &amp; sulit bot Kilat Puncak.
+                  </p>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -1286,9 +1439,15 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                       onClick={async () => {
                         setBusy(true);
                         try {
+                          const nextMinRushMs = clampBotMinRushTimeMs(Math.round(botMinRushSec * 1000));
                           const nextCfg = {
                             enabled: botEnabled,
                             count: botEnabled ? Math.max(1, clampBotCount(botCount)) : clampBotCount(botCount),
+                            maxClassicScore: clampBotMaxClassicScore(botMaxClassic),
+                            minRushTimeMs: nextMinRushMs,
+                            maxLevel: clampBotMaxLevel(botMaxLevel),
+                            maxTrophies: clampBotMaxTrophies(botMaxTrophies),
+                            maxGuildLevel: clampBotMaxGuildLevel(botMaxGuildLevel),
                           };
                           await updateGlobalEvents({
                             ...eventsConfig,
@@ -1297,7 +1456,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                           flash(
                             'ok',
                             nextCfg.enabled
-                              ? `Pemain Bot AKTIF (${nextCfg.count} bot di papan skor & Duel Kembar).`
+                              ? `Pemain Bot AKTIF (${nextCfg.count} slot · Bayangan ${nextCfg.maxClassicScore}, Kilat ≥${(nextCfg.minRushTimeMs / 1000).toFixed(2)}s, Lv.${nextCfg.maxLevel}, Trofi ${nextCfg.maxTrophies}, Guild Lv.${nextCfg.maxGuildLevel}).`
                               : 'Pemain Bot DIMATIKAN (semua bot hilang dari papan skor).'
                           );
                         } catch (e) {
@@ -2559,12 +2718,36 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     />
                   </label>
                 </div>
-                <input
-                  value={codeSkinId}
-                  onChange={(e) => setCodeSkinId(e.target.value)}
-                  placeholder="ID Skin hadiah (opsional)"
-                  className="w-full rounded-lg border border-white/15 bg-[#0f1722] px-2.5 py-1.5 text-[11px]"
-                />
+                <label className="block text-[10px]">
+                  <span className="font-semibold text-emerald-200">
+                    Hadiah Skin (opsional — pilih skin bawaan atau kustom)
+                  </span>
+                  <select
+                    value={codeSkinId}
+                    onChange={(e) => setCodeSkinId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#0f1722] px-2.5 py-1.5 text-[11px] text-white"
+                  >
+                    <option value="">-- Tanpa hadiah skin --</option>
+                    <optgroup label="Skin Bawaan">
+                      {getAllSkins(true, false)
+                        .filter((s) => s.id !== 'default' && !s.isCustom)
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            [{s.rarityLabel}] {s.name} ({s.id})
+                          </option>
+                        ))}
+                    </optgroup>
+                    {customSkins.length > 0 && (
+                      <optgroup label="Skin Kustom GM">
+                        {customSkins.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            [{s.rarityLabel}] {s.name} {s.active === false ? '(Gudang)' : ''} ({s.id})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </label>
                 <button
                   disabled={busy}
                   onClick={async () => {
@@ -2579,7 +2762,10 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                         eventTokens: codeTokens,
                         skinId: codeSkinId || null,
                       });
-                      flash('ok', `Kode ${newCode.toUpperCase()} siap dipakai!`);
+                      const skinNote = codeSkinId ? ` + Skin ${getNinjaSkin(codeSkinId).name}` : '';
+                      flash('ok', `Kode ${newCode.toUpperCase()}${skinNote} siap dipakai!`);
+                      setNewCode('');
+                      setCodeSkinId('');
                     } catch (e) {
                       flash('err', e instanceof Error ? e.message : 'Gagal membuat kode.');
                     } finally {
@@ -2596,17 +2782,22 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     {redeemCodes.map((c) => (
                       <div
                         key={c.code}
-                        className="flex items-center justify-between rounded-lg bg-[#0f1722] px-2.5 py-1.5 text-[11px]"
+                        className="flex items-center justify-between gap-2 rounded-lg bg-[#0f1722] px-2.5 py-1.5 text-[11px]"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <span className="font-bold text-[#ffd43b]">{c.code}</span>
                           <span className="ml-2 text-[10px] text-[#b8a5cc]">
                             {c.coins}K · {c.crystals}C · {c.snowflakes}S · {c.souls || 0}So · {c.eventTokens}T
                           </span>
+                          {c.skinId && (
+                            <span className="ml-1.5 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                              +Skin {getNinjaSkin(c.skinId).name}
+                            </span>
+                          )}
                         </div>
                         <button
                           onClick={() => void deleteRedeemCode(c.code)}
-                          className="text-red-300 hover:text-red-200"
+                          className="shrink-0 text-red-300 hover:text-red-200"
                           aria-label="Hapus kode"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -2924,9 +3115,83 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
               </div>
             </div>
           )}
-          {/* TAB 8: DIRECT STATS EDITOR (Owner GM Utama Only — No Firebase Console Needed!) */}
+          {/* TAB 8: DIRECT STATS EDITOR & REAL PLAYER ACTIVITY OVERVIEW */}
           {tab === 'stats' && !isCoGmOnly && (
             <div className="space-y-3">
+              {/* Real Player Count & Last Active List */}
+              {(() => {
+                const nowMs = Date.now();
+                const entries = Object.entries(gmPresenceMap).sort(
+                  (a, b) => b[1].lastSeenAtMs - a[1].lastSeenAtMs
+                );
+                const onlineCount = entries.filter(([, e]) =>
+                  isPlayerOnline(e.lastSeenAtMs, nowMs, e.isOnline)
+                ).length;
+                return (
+                  <div className="rounded-xl border border-[#74c0fc]/40 bg-[#171d33] p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Users className="h-4 w-4 text-[#74c0fc]" />
+                        <span className="font-pixel text-[9px] text-[#d0ebff]">
+                          STATISTIK PEMAIN ASLI
+                        </span>
+                      </div>
+                      <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-[#69db7c]">
+                        Online: {onlineCount}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-center">
+                      <div className="rounded-lg border border-white/10 bg-[#0e1426] p-2">
+                        <div className="text-[10px] text-[#b8a5cc]">Total Pemain</div>
+                        <div className="font-pixel mt-1 text-base text-[#ffd43b]">
+                          {Math.max(gmTotalPlayers, entries.length)}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-white/10 bg-[#0e1426] p-2">
+                        <div className="text-[10px] text-[#b8a5cc]">Aktif Sekarang</div>
+                        <div className="font-pixel mt-1 text-base text-[#69db7c]">
+                          {onlineCount}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-white/10 bg-[#0e1426] p-2">
+                      {entries.length === 0 ? (
+                        <p className="py-3 text-center text-[10px] text-[#a795b8]">
+                          Belum ada data aktivitas pemain tercatat.
+                        </p>
+                      ) : (
+                        entries.slice(0, 35).map(([uid, entry]) => {
+                          const online = isPlayerOnline(entry.lastSeenAtMs, nowMs, entry.isOnline);
+                          const displayName = gmPresenceNames[uid] || `${uid.slice(0, 10)}...`;
+                          return (
+                            <div
+                              key={uid}
+                              className="flex items-center justify-between gap-2 border-b border-white/5 py-1 text-[10px] last:border-b-0"
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5 font-semibold text-[#f8efd4]">
+                                <span
+                                  className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    online ? 'bg-[#69db7c]' : 'bg-[#6c6278]'
+                                  }`}
+                                />
+                                <span className="truncate">{displayName}</span>
+                              </span>
+                              <span
+                                className={`shrink-0 text-[9px] font-medium ${
+                                  online ? 'text-[#69db7c]' : 'text-[#a795b8]'
+                                }`}
+                              >
+                                {formatLastSeen(entry.lastSeenAtMs, nowMs, entry.isOnline)}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Player Stats Editor */}
               <div className="rounded-xl border border-[#ffd43b]/40 bg-[#221138] p-3 space-y-2.5">
                 <div className="flex items-center gap-1.5">
