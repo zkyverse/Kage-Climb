@@ -5,6 +5,7 @@ import {
   friendlyAuthError,
   loginWithGoogle,
   loginWithIdOrEmail,
+  loginWithTelegramMiniApp,
   logoutAccount,
   registerWithNinjaId,
   sendPasswordReset,
@@ -50,6 +51,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBusy(true);
     try {
       const p = await loginWithGoogle();
+      onAuthenticated(p);
+      onClose();
+    } catch (err) {
+      setErrorMsg(friendlyAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTelegramLogin = async () => {
+    setErrorMsg('');
+    setInfoMsg('');
+    setBusy(true);
+    try {
+      const p = await loginWithTelegramMiniApp();
       onAuthenticated(p);
       onClose();
     } catch (err) {
@@ -250,10 +266,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <>
             {/* Google Gmail login (hidden inside Telegram WebView where OAuth popups are blocked) */}
             {isTelegramMiniApp() ? (
-              <div className="border-2 border-[#4dabf7]/50 bg-[#14233b]/80 px-3.5 py-2.5 text-xs leading-relaxed text-[#d0ebff]">
+              <div className="space-y-2.5 border-2 border-[#4dabf7]/50 bg-[#14233b]/80 px-3.5 py-2.5 text-xs leading-relaxed text-[#d0ebff]">
                 <p className="font-bold text-[#ffe066]">Mode Telegram Mini App</p>
-                <p className="mt-1">
-                  Masuk atau daftar memakai <strong>ID Ninja / Email &amp; Kata Sandi</strong> di bawah agar progresmu aman tersinkron.
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleTelegramLogin}
+                  className="pixel-btn flex w-full cursor-pointer items-center justify-center gap-2 bg-[#2aabee] py-2.5 text-xs font-bold text-white"
+                >
+                  ⚡ Masuk Otomatis dengan Akun Telegram
+                </button>
+                <p className="text-[11px] text-[#d0ebff]/85">
+                  Atau masuk memakai <strong>ID Ninja / Email &amp; Kata Sandi</strong> di bawah.
                 </p>
               </div>
             ) : (

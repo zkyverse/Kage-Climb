@@ -50,11 +50,13 @@ import {
   type Side,
   type TrophyLeaderboardEntry,
 } from './game/types';
+import { isTelegramMiniApp } from './game/telegram';
 import {
   PlayerProfile,
   addAccountExp,
   ensureUserProfile,
   isExplicitAuthInProgress,
+  loginWithTelegramMiniApp,
   logoutAccount,
   resetPlayerSnowflakesForEpoch,
   subscribeAuthState,
@@ -173,11 +175,23 @@ export default function App() {
 
   const inDuel = Boolean(activeDuelRoom && profile);
 
+  const tgAutoLoginTriedRef = useRef(false);
+
   // Subscribe to Firebase Auth state (guarded so registration writes never race)
   useEffect(() => {
     const unsub = subscribeAuthState((user) => {
       if (!user) {
         setProfile(null);
+        if (isTelegramMiniApp() && !tgAutoLoginTriedRef.current && !isExplicitAuthInProgress()) {
+          tgAutoLoginTriedRef.current = true;
+          void loginWithTelegramMiniApp()
+            .then((p) => {
+              setProfile(p);
+            })
+            .catch(() => {
+              // Silent fallback: player can still sign in manually with Ninja ID/email
+            });
+        }
         return;
       }
       if (isExplicitAuthInProgress()) {

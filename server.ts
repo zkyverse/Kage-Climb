@@ -1,9 +1,12 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { applicationDefault, cert, getApps, initializeApp, type App as AdminApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { GAME_MASTER_EMAIL } from './src/game/ranks.ts';
 import {
   SKIN_AI_JSON_SCHEMA,
@@ -14,24 +17,262 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 15;
+const TELEGRAM_AUTH_MAX_AGE_SEC = 86_400; // 24h replay window
 
 const rateBuckets = new Map<string, number[]>();
 
-function loadFirebaseWebApiKey(): string | null {
+function loadFirebaseConfig(): { apiKey: string | null; projectId: string | null } {
   try {
     const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) return null;
+    if (!fs.existsSync(configPath)) return { apiKey: null, projectId: null };
     const raw = fs.readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw) as { apiKey?: unknown };
-    return typeof parsed.apiKey === 'string' && parsed.apiKey.trim().length > 0
-      ? parsed.apiKey.trim()
-      : null;
+    const parsed = JSON.parse(raw) as { apiKey?: unknown; projectId?: unknown };
+    return {
+      apiKey:
+        typeof parsed.apiKey === 'string' && parsed.apiKey.trim().length > 0
+          ? parsed.apiKey.trim()
+          : null,
+      projectId:
+        typeof parsed.projectId === 'string' && parsed.projectId.trim().length > 0
+          ? parsed.projectId.trim()
+          : null,
+    };
+  } catch {
+    return { apiKey: null, projectId: null };
+  }
+}
+
+const FIREBASE_CONFIG = loadFirebaseConfig();
+const FIREBASE_WEB_API_KEY = FIREBASE_CONFIG.apiKey;
+const DEFAULT_TELEGRAM_WEBAPP_URL = 'https://kage-climb.up.railway.app';
+
+let cachedAdminApp: AdminApp | null = null;
+function getFirebaseAdminApp(): AdminApp | null {
+  if (cachedAdminApp) return cachedAdminApp;
+  const existing = getApps();
+  if (existing.length > 0) {
+    cachedAdminApp = existing[0];
+    return cachedAdminApp;
+  }
+  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson) as {
+        project_id?: string;
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.private_key) {
+        parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+      }
+      cachedAdminApp = initializeApp({
+        credential: cert(parsed as Parameters<typeof cert>[0]),
+        projectId: parsed.project_id || FIREBASE_CONFIG.projectId || undefined,
+      });
+      return cachedAdminApp;
+    } catch (err) {
+      console.error('[firebase-admin] invalid FIREBASE_SERVICE_ACCOUNT_JSON:', err instanceof Error ? err.message : 'parse error');
+      return null;
+    }
+  }
+  if (FIREBASE_CONFIG.projectId && process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+    try {
+      cachedAdminApp = initializeApp({
+        credential: applicationDefault(),
+        projectId: FIREBASE_CONFIG.projectId,
+      });
+      return cachedAdminApp;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+interface VerifiedTelegramUser {
+  id: number;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+}
+
+function verifyTelegramInitData(initData: string, botToken: string): VerifiedTelegramUser | null {
+  try {
+    const params = new URLSearchParams(initData);
+    const hash = params.get('hash')?.trim().toLowerCase() ?? '';
+    if (!/^[0-9a-f]{64}$/.test(hash)) return null;
+
+    const pairs: string[] = [];
+    params.forEach((value, key) => {
+      if (key !== 'hash') pairs.push(`${key}=${value}`);
+    });
+    pairs.sort();
+    const dataCheckString = pairs.join('\n');
+
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+    const computedHex = crypto.createHmac('sha256', secretKey).update(dataCheckString).digest('hex');
+
+    const expectedBuf = Buffer.from(computedHex, 'hex');
+    const receivedBuf = Buffer.from(hash, 'hex');
+    if (expectedBuf.length !== receivedBuf.length || !crypto.timingSafeEqual(expectedBuf, receivedBuf)) {
+      return null;
+    }
+
+    const authDateSec = Number(params.get('auth_date') ?? '0');
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(authDateSec) || authDateSec <= 0 || Math.abs(nowSec - authDateSec) > TELEGRAM_AUTH_MAX_AGE_SEC) {
+      return null;
+    }
+
+    const rawUser = params.get('user');
+    if (!rawUser) return null;
+    const user = JSON.parse(rawUser) as Partial<VerifiedTelegramUser>;
+    if (typeof user.id !== 'number' || !Number.isInteger(user.id) || user.id <= 0) {
+      return null;
+    }
+    return {
+      id: user.id,
+      first_name: typeof user.first_name === 'string' ? user.first_name.trim().slice(0, 32) : undefined,
+      last_name: typeof user.last_name === 'string' ? user.last_name.trim().slice(0, 32) : undefined,
+      username: typeof user.username === 'string' ? user.username.trim().slice(0, 32) : undefined,
+    };
   } catch {
     return null;
   }
 }
 
-const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
+async function handleTelegramAuth(req: Request, res: Response): Promise<void> {
+  if (!checkRateLimit(`tg-auth:${req.ip || 'unknown'}`)) {
+    res.status(429).json({ error: 'Terlalu banyak percobaan login Telegram. Coba sebentar lagi.' });
+    return;
+  }
+
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? '';
+  if (!botToken) {
+    res.status(503).json({
+      error: 'TELEGRAM_BOT_TOKEN belum diatur di server.',
+    });
+    return;
+  }
+
+  const adminApp = getFirebaseAdminApp();
+  if (!adminApp) {
+    res.status(503).json({
+      error: 'FIREBASE_SERVICE_ACCOUNT_JSON belum diatur di server.',
+    });
+    return;
+  }
+
+  const rawInitData = (req.body as { initData?: unknown } | undefined)?.initData;
+  if (typeof rawInitData !== 'string' || rawInitData.trim().length === 0 || rawInitData.length > 8192) {
+    res.status(400).json({ error: 'Data sesi Telegram tidak valid.' });
+    return;
+  }
+
+  const tgUser = verifyTelegramInitData(rawInitData.trim(), botToken);
+  if (!tgUser) {
+    res.status(401).json({ error: 'Verifikasi akun Telegram gagal atau kedaluwarsa. Tutup lalu buka ulang Mini App.' });
+    return;
+  }
+
+  const uid = `tg_${tgUser.id}`;
+  const rawName = (tgUser.username || tgUser.first_name || `ninja${String(tgUser.id).slice(-4)}`)
+    .replace(/[^a-zA-Z0-9_]/g, '')
+    .slice(0, 16);
+  const displayName = rawName.length >= 3 ? rawName : `tg_${String(tgUser.id).slice(-6)}`;
+
+  try {
+    const customToken = await getAdminAuth(adminApp).createCustomToken(uid, {
+      telegramId: tgUser.id,
+      provider: 'telegram',
+    });
+    res.status(200).json({
+      customToken,
+      telegramUser: {
+        id: tgUser.id,
+        displayName,
+        username: tgUser.username ?? null,
+      },
+    });
+  } catch (err) {
+    console.error('[api/auth/telegram] custom token error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ error: 'Gagal membuat sesi login Telegram. Periksa Service Account Key di server.' });
+  }
+}
+
+async function handleTelegramWebhook(req: Request, res: Response): Promise<void> {
+  const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (expectedSecret) {
+    const gotSecret = String(req.headers['x-telegram-bot-api-secret-token'] ?? '');
+    const a = Buffer.from(expectedSecret, 'utf8');
+    const b = Buffer.from(gotSecret, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ ok: false });
+      return;
+    }
+  }
+
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? '';
+  if (!botToken) {
+    res.status(200).json({ ok: false, reason: 'missing_bot_token' });
+    return;
+  }
+
+  const body = req.body as {
+    message?: {
+      chat?: { id?: number };
+      text?: string;
+      from?: { first_name?: string };
+    };
+  } | undefined;
+  const chatId = body?.message?.chat?.id;
+  const text = (body?.message?.text ?? '').trim();
+
+  if (typeof chatId !== 'number' || !/^\/start(\s|@|$)/i.test(text)) {
+    res.status(200).json({ ok: true });
+    return;
+  }
+
+  const firstName = (body?.message?.from?.first_name ?? 'Ninja').replace(/[<>&]/g, '').trim().slice(0, 32) || 'Ninja';
+  const webAppUrl = (process.env.TELEGRAM_WEBAPP_URL?.trim() || DEFAULT_TELEGRAM_WEBAPP_URL).replace(/\/+$/, '');
+
+  const welcomeText = [
+    `Selamat datang, ${firstName}! 🥷`,
+    '',
+    'Siap panjat pohon bambu tercepat di <b>Kage Climb</b>?',
+    '• Mode Bayangan &amp; Kilat Puncak',
+    '• Duel Kembar online &amp; Perang Guild',
+    '• Papan skor musiman &amp; event seru',
+    '',
+    'Tekan tombol di bawah untuk langsung mulai bermain!',
+  ].join('\n');
+
+  try {
+    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: welcomeText,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              {
+                text: '🎮 Mainkan Kage Climb',
+                web_app: { url: webAppUrl },
+              },
+            ],
+          ],
+        },
+      }),
+    });
+  } catch (err) {
+    console.error('[api/telegram/webhook] sendMessage failed:', err instanceof Error ? err.message : 'network');
+  }
+
+  res.status(200).json({ ok: true });
+}
 
 function checkRateLimit(key: string): boolean {
   const now = Date.now();
@@ -273,6 +514,12 @@ async function startServer(): Promise<void> {
   app.use('/api', express.json({ limit: '32kb' }));
   app.post('/api/generate-skin', (req, res) => {
     void handleGenerateSkin(req, res);
+  });
+  app.post('/api/auth/telegram', (req, res) => {
+    void handleTelegramAuth(req, res);
+  });
+  app.post('/api/telegram/webhook', (req, res) => {
+    void handleTelegramWebhook(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {

@@ -57,6 +57,16 @@ export function initTelegramWebApp(): void {
 }
 
 /**
+ * Returns the raw signed initData string for server-side HMAC-SHA256 verification.
+ */
+export function getTelegramInitData(): string | null {
+  const wa = getTelegramWebApp();
+  if (!wa || typeof wa.initData !== 'string') return null;
+  const trimmed = wa.initData.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
  * Non-trusted display hint only (never used for authentication).
  */
 export function getTelegramUserNameHint(): string | null {

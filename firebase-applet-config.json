@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0740672865",
-  "appId": "1:190481487593:web:7d61cadeed6e8c6ec40278",
-  "apiKey": "AIzaSyAYmaflu2qylE064A7IyfsgDRQpEgAADac",
-  "authDomain": "gen-lang-client-0740672865.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-kageclimb-a509ba49-ee30-4a80-8af4-3c69244f5656",
-  "storageBucket": "gen-lang-client-0740672865.firebasestorage.app",
-  "messagingSenderId": "190481487593",
+  "projectId": "kage-climb-id",
+  "appId": "1:931689203894:web:f0fe60865e693c08d5fe17",
+  "apiKey": "AIzaSyBF7ALyrkAJ5Qe2n4VnEmzcjMDCF2nXEAo",
+  "authDomain": "kage-climb-id.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "kage-climb-id.firebasestorage.app",
+  "messagingSenderId": "931689203894",
   "measurementId": "",
-  "oAuthClientId": "190481487593-j07umue94al4lotphkgotfil9720dvt4.apps.googleusercontent.com",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }

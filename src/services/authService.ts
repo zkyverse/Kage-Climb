@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -10,6 +11,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, runTransaction, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { OperationType, auth, db, googleProvider, handleFirestoreError } from '../firebase';
+import { getTelegramInitData } from '../game/telegram';
 import {
   SpecialTitleId,
   applyDuelTrophyDelta,
@@ -391,6 +393,41 @@ export async function loginWithGoogle(): Promise<PlayerProfile> {
   try {
     const cred = await signInWithPopup(auth, googleProvider);
     return await ensureUserProfile(cred.user);
+  } finally {
+    explicitAuthInProgress = false;
+  }
+}
+
+export async function loginWithTelegramMiniApp(): Promise<PlayerProfile> {
+  const initData = getTelegramInitData();
+  if (!initData) {
+    throw new Error('Buka game ini melalui bot Telegram untuk login otomatis.');
+  }
+  explicitAuthInProgress = true;
+  try {
+    const res = await fetch('/api/auth/telegram', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      customToken?: string;
+      telegramUser?: { displayName?: string };
+      error?: string;
+    };
+    if (!res.ok || !data.customToken) {
+      throw new Error(data.error || 'Login otomatis Telegram belum aktif.');
+    }
+    const cred = await signInWithCustomToken(auth, data.customToken);
+    const preferred = data.telegramUser?.displayName;
+    if (preferred && !cred.user.displayName) {
+      try {
+        await updateProfile(cred.user, { displayName: preferred });
+      } catch {
+        // non-fatal
+      }
+    }
+    return await ensureUserProfile(cred.user, preferred);
   } finally {
     explicitAuthInProgress = false;
   }
