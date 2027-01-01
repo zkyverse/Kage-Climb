@@ -43,7 +43,7 @@ service cloud.firestore {
 
     function isValidUserPublic(data, uid) {
       return data.keys().hasAll(['uid', 'username', 'usernameLower', 'displayName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedEmotes', 'ownedNickStyles', 'equippedNickStyle', 'specialTitle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'lastSeasonLabel', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedEmotes', 'ownedNickStyles', 'equippedNickStyle', 'specialTitle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'createdAt', 'updatedAt']) &&
         data.uid is string && data.uid == uid &&
         (isValidUsername(data.username) || (isGM() && isValidGmUsername(data.username))) &&
         isValidUsernameLower(data.usernameLower) &&
@@ -67,7 +67,19 @@ service cloud.firestore {
         (!('lastPlayedAtMs' in data) || data.lastPlayedAtMs == null || (data.lastPlayedAtMs is number && data.lastPlayedAtMs >= 0)) &&
         (!('topBestRank' in data) || data.topBestRank == null || (data.topBestRank is number && data.topBestRank >= 1 && data.topBestRank <= 100)) &&
         (!('top10Count' in data) || (data.top10Count is number && data.top10Count >= 0 && data.top10Count <= 10000)) &&
+        (!('top10ClassicCount' in data) || (data.top10ClassicCount is number && data.top10ClassicCount >= 0 && data.top10ClassicCount <= 10000)) &&
+        (!('top10RushCount' in data) || (data.top10RushCount is number && data.top10RushCount >= 0 && data.top10RushCount <= 10000)) &&
         (!('lastSeasonLabel' in data) || data.lastSeasonLabel == null || (data.lastSeasonLabel is string && data.lastSeasonLabel.size() <= 40)) &&
+        (!('topClassicBestRank' in data) || data.topClassicBestRank == null || (data.topClassicBestRank is number && data.topClassicBestRank >= 1 && data.topClassicBestRank <= 100)) &&
+        (!('topClassicBestScore' in data) || data.topClassicBestScore == null || (data.topClassicBestScore is number && data.topClassicBestScore >= 0 && data.topClassicBestScore <= 500000)) &&
+        (!('topClassicBestDate' in data) || data.topClassicBestDate == null || (data.topClassicBestDate is string && data.topClassicBestDate.size() <= 40)) &&
+        (!('topRushBestRank' in data) || data.topRushBestRank == null || (data.topRushBestRank is number && data.topRushBestRank >= 1 && data.topRushBestRank <= 100)) &&
+        (!('topRushBestTimeMs' in data) || data.topRushBestTimeMs == null || (data.topRushBestTimeMs is number && data.topRushBestTimeMs >= 1000 && data.topRushBestTimeMs <= 600000)) &&
+        (!('topRushBestDate' in data) || data.topRushBestDate == null || (data.topRushBestDate is string && data.topRushBestDate.size() <= 40)) &&
+        (!('allTimeClassicScore' in data) || data.allTimeClassicScore == null || (data.allTimeClassicScore is number && data.allTimeClassicScore >= 0 && data.allTimeClassicScore <= 500000)) &&
+        (!('allTimeClassicHeight' in data) || data.allTimeClassicHeight == null || (data.allTimeClassicHeight is number && data.allTimeClassicHeight >= 0 && data.allTimeClassicHeight <= 50000)) &&
+        (!('allTimeClassicCombo' in data) || data.allTimeClassicCombo == null || (data.allTimeClassicCombo is number && data.allTimeClassicCombo >= 0 && data.allTimeClassicCombo <= 50000)) &&
+        (!('allTimeRushTimeMs' in data) || data.allTimeRushTimeMs == null || (data.allTimeRushTimeMs is number && data.allTimeRushTimeMs >= 1000 && data.allTimeRushTimeMs <= 600000)) &&
         (!('isGameMaster' in data) || (data.isGameMaster is bool && (data.isGameMaster == false || isGM()))) &&
         (!('guildId' in data) || data.guildId == null || (data.guildId is string && data.guildId.size() <= 128)) &&
         data.createdAt is timestamp &&
@@ -176,7 +188,7 @@ service cloud.firestore {
       allow update: if isValidId(userId) && (
         (
           isGM() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'trophies', 'accountExp', 'accountLevel', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'trophies', 'accountExp', 'accountLevel', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'updatedAt']) &&
           (!('specialTitle' in incoming().diff(existing()).affectedKeys()) || incoming().specialTitle == null || incoming().specialTitle in ['vip', 'chairman', 'executive']) &&
           (!('ownedEmotes' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedEmotes is list && incoming().ownedEmotes.size() <= 20)) &&
           (!('ownedSkins' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedSkins is list && incoming().ownedSkins.size() <= 80)) &&
@@ -190,6 +202,21 @@ service cloud.firestore {
           (!('snowEpoch' in incoming().diff(existing()).affectedKeys()) || (incoming().snowEpoch is number && incoming().snowEpoch >= 0 && incoming().snowEpoch <= 100000)) &&
           (!('eventTokens' in incoming().diff(existing()).affectedKeys()) || (incoming().eventTokens is number && incoming().eventTokens >= 0 && incoming().eventTokens <= 10000000)) &&
           (!('souls' in incoming().diff(existing()).affectedKeys()) || (incoming().souls is number && incoming().souls >= 0 && incoming().souls <= 10000000)) &&
+          (!('topBestRank' in incoming().diff(existing()).affectedKeys()) || incoming().topBestRank == null || (incoming().topBestRank is number && incoming().topBestRank >= 1 && incoming().topBestRank <= 100)) &&
+          (!('top10Count' in incoming().diff(existing()).affectedKeys()) || (incoming().top10Count is number && incoming().top10Count >= 0 && incoming().top10Count <= 10000)) &&
+          (!('top10ClassicCount' in incoming().diff(existing()).affectedKeys()) || (incoming().top10ClassicCount is number && incoming().top10ClassicCount >= 0 && incoming().top10ClassicCount <= 10000)) &&
+          (!('top10RushCount' in incoming().diff(existing()).affectedKeys()) || (incoming().top10RushCount is number && incoming().top10RushCount >= 0 && incoming().top10RushCount <= 10000)) &&
+          (!('lastSeasonLabel' in incoming().diff(existing()).affectedKeys()) || incoming().lastSeasonLabel == null || (incoming().lastSeasonLabel is string && incoming().lastSeasonLabel.size() <= 40)) &&
+          (!('topClassicBestRank' in incoming().diff(existing()).affectedKeys()) || incoming().topClassicBestRank == null || (incoming().topClassicBestRank is number && incoming().topClassicBestRank >= 1 && incoming().topClassicBestRank <= 100)) &&
+          (!('topClassicBestScore' in incoming().diff(existing()).affectedKeys()) || incoming().topClassicBestScore == null || (incoming().topClassicBestScore is number && incoming().topClassicBestScore >= 0 && incoming().topClassicBestScore <= 500000)) &&
+          (!('topClassicBestDate' in incoming().diff(existing()).affectedKeys()) || incoming().topClassicBestDate == null || (incoming().topClassicBestDate is string && incoming().topClassicBestDate.size() <= 40)) &&
+          (!('topRushBestRank' in incoming().diff(existing()).affectedKeys()) || incoming().topRushBestRank == null || (incoming().topRushBestRank is number && incoming().topRushBestRank >= 1 && incoming().topRushBestRank <= 100)) &&
+          (!('topRushBestTimeMs' in incoming().diff(existing()).affectedKeys()) || incoming().topRushBestTimeMs == null || (incoming().topRushBestTimeMs is number && incoming().topRushBestTimeMs >= 1000 && incoming().topRushBestTimeMs <= 600000)) &&
+          (!('topRushBestDate' in incoming().diff(existing()).affectedKeys()) || incoming().topRushBestDate == null || (incoming().topRushBestDate is string && incoming().topRushBestDate.size() <= 40)) &&
+          (!('allTimeClassicScore' in incoming().diff(existing()).affectedKeys()) || incoming().allTimeClassicScore == null || (incoming().allTimeClassicScore is number && incoming().allTimeClassicScore >= 0 && incoming().allTimeClassicScore <= 500000)) &&
+          (!('allTimeClassicHeight' in incoming().diff(existing()).affectedKeys()) || incoming().allTimeClassicHeight == null || (incoming().allTimeClassicHeight is number && incoming().allTimeClassicHeight >= 0 && incoming().allTimeClassicHeight <= 50000)) &&
+          (!('allTimeClassicCombo' in incoming().diff(existing()).affectedKeys()) || incoming().allTimeClassicCombo == null || (incoming().allTimeClassicCombo is number && incoming().allTimeClassicCombo >= 0 && incoming().allTimeClassicCombo <= 50000)) &&
+          (!('allTimeRushTimeMs' in incoming().diff(existing()).affectedKeys()) || incoming().allTimeRushTimeMs == null || (incoming().allTimeRushTimeMs is number && incoming().allTimeRushTimeMs >= 1000 && incoming().allTimeRushTimeMs <= 600000)) &&
           incoming().updatedAt == request.time
         ) ||
         (
@@ -198,7 +225,7 @@ service cloud.firestore {
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedNickStyles', 'equippedNickStyle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'lastSeasonLabel', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedNickStyles', 'equippedNickStyle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'updatedAt']) &&
           (
             !('accountExp' in incoming().diff(existing()).affectedKeys()) ||
             (

@@ -24,6 +24,9 @@ import {
   clampBotMaxLevel,
   clampBotMaxTrophies,
   clampBotMinRushTimeMs,
+  estimateClassicBestCombo,
+  estimateClassicHeightForScore,
+  estimateRushBestCombo,
 } from '../game/bots';
 import { EmoteId, getEmoteDef } from '../game/emotes';
 import {
@@ -43,9 +46,11 @@ import {
   SeasonArchiveDoc,
   SeasonArchiveWinner,
   SeasonClaimDoc,
+  formatSeasonDateShort,
   getCurrentSeasonKey,
   getSeasonLabel,
   getSeasonRewardForRank,
+  shouldReplaceSeasonalRecord,
 } from '../game/seasons';
 import {
   NinjaSkinDef,
@@ -62,6 +67,7 @@ import {
 } from '../game/skins';
 import { PlayerProfile } from './authService';
 import { syncCloudLevelEntry } from './gameCloudService';
+import { invalidateSeasonArchivesCache } from './playerInspectService';
 
 export interface NewsItem {
   id: string;
@@ -169,13 +175,17 @@ function toMillis(val: unknown): number {
 // GLOBAL EVENTS (Coin Raid, Snow, Seasonal Event, Broadcast)
 // ============================================================
 
-export function subscribeGlobalEvents(cb: (config: GlobalEventsConfig) => void): () => void {
+export function subscribeGlobalEvents(
+  cb: (config: GlobalEventsConfig) => void,
+  onLoaded?: (loadedFromServer: boolean) => void
+): () => void {
   const ref = doc(db, 'global_config', 'events');
   return onSnapshot(
     ref,
     (snap) => {
       if (!snap.exists()) {
         cb(DEFAULT_GLOBAL_EVENTS);
+        onLoaded?.(true);
         return;
       }
       const d = snap.data();
@@ -265,8 +275,12 @@ export function subscribeGlobalEvents(cb: (config: GlobalEventsConfig) => void):
           ? Math.max(0, Math.min(100000, Math.floor(Number(d.snowResetEpoch))))
           : 0,
       });
+      onLoaded?.(true);
     },
-    () => cb(DEFAULT_GLOBAL_EVENTS)
+    () => {
+      cb(DEFAULT_GLOBAL_EVENTS);
+      onLoaded?.(false);
+    }
   );
 }
 
@@ -888,8 +902,8 @@ export async function gmUpdatePlayerStats(payload: {
 
   if (payload.classicScore !== null && Number.isFinite(payload.classicScore) && payload.classicScore > 0) {
     const score = Math.max(1, Math.min(500_000, Math.floor(payload.classicScore)));
-    const height = Math.max(1, Math.min(50_000, Math.round(score / 23.5)));
-    const bestCombo = Math.max(1, Math.min(50_000, Math.round(height / 6.5)));
+    const height = Math.max(1, Math.min(50_000, estimateClassicHeightForScore(score, 0.55)));
+    const bestCombo = Math.max(1, Math.min(50_000, estimateClassicBestCombo(score, height, 0.6)));
     await runStep('Papan Bayangan', () =>
       setDoc(doc(db, 'scores_classic', payload.uid), {
         uid: payload.uid,
@@ -907,7 +921,7 @@ export async function gmUpdatePlayerStats(payload: {
 
   if (payload.rushTimeMs !== null && Number.isFinite(payload.rushTimeMs) && payload.rushTimeMs > 0) {
     const timeMs = Math.max(1000, Math.min(600_000, Math.floor(payload.rushTimeMs)));
-    const bestCombo = Math.max(5, Math.min(5000, Math.round(42 - (timeMs - 14000) / 520)));
+    const bestCombo = Math.max(5, Math.min(80, estimateRushBestCombo(timeMs, 0.55)));
     await runStep('Papan Kilat', () =>
       setDoc(doc(db, 'scores_rush', payload.uid), {
         uid: payload.uid,
@@ -1331,6 +1345,7 @@ export function subscribeMySeasonClaims(
           coins: Number(data.coins || 0),
           crystals: Number(data.crystals || 0),
           exp: Math.max(0, Math.floor(Number(data.exp || 0))),
+          value: typeof data.value === 'number' && data.value > 0 ? data.value : undefined,
           claimed: false,
           createdAtMs: Number(data.createdAtMs || Date.now()),
         });
@@ -1348,61 +1363,128 @@ export async function claimSeasonReward(
   const claimExp = Math.max(0, Math.min(2000, Math.floor(claim.exp || 0)));
   const claimRef = doc(db, 'season_claims', claim.id);
   const profileRef = doc(db, 'users', profile.uid, 'public', 'profile');
-  const prevBest = profile.topBestRank ?? null;
-  const topBestRank = prevBest === null ? claim.rank : Math.min(prevBest, claim.rank);
-  const top10Count = (profile.top10Count ?? 0) + 1;
 
-  const result = await runTransaction(db, async (tx) => {
-    const [claimSnap, profileSnap] = await Promise.all([
-      tx.get(claimRef),
-      tx.get(profileRef),
-    ]);
-    if (!claimSnap.exists() || claimSnap.data().claimed === true) {
-      throw new Error('Hadiah musim ini sudah diklaim.');
-    }
-    const existing = profileSnap.exists() ? profileSnap.data() : {};
-    const curTrophies = Number.isFinite(Number(existing.trophies))
-      ? Math.max(0, Math.floor(Number(existing.trophies)))
-      : profile.trophies;
-    const curCoins = Number.isFinite(Number(existing.coins))
-      ? Math.max(0, Math.floor(Number(existing.coins)))
-      : profile.coins;
-    const curCrystals = Number.isFinite(Number(existing.crystals))
-      ? Math.max(0, Math.floor(Number(existing.crystals)))
-      : profile.crystals;
-    const curExp = Number.isFinite(Number(existing.accountExp))
-      ? Math.max(0, Math.floor(Number(existing.accountExp)))
-      : Math.max(0, Math.floor(profile.accountExp || 0));
+  const runClaimTx = async (includeModeBreakdown: boolean) =>
+    runTransaction(db, async (tx) => {
+      const [claimSnap, profileSnap] = await Promise.all([
+        tx.get(claimRef),
+        tx.get(profileRef),
+      ]);
+      if (!claimSnap.exists() || claimSnap.data().claimed === true) {
+        throw new Error('Hadiah musim ini sudah diklaim.');
+      }
+      const existing = profileSnap.exists() ? profileSnap.data() : {};
+      const curTrophies = Number.isFinite(Number(existing.trophies))
+        ? Math.max(0, Math.floor(Number(existing.trophies)))
+        : profile.trophies;
+      const curCoins = Number.isFinite(Number(existing.coins))
+        ? Math.max(0, Math.floor(Number(existing.coins)))
+        : profile.coins;
+      const curCrystals = Number.isFinite(Number(existing.crystals))
+        ? Math.max(0, Math.floor(Number(existing.crystals)))
+        : profile.crystals;
+      const curExp = Number.isFinite(Number(existing.accountExp))
+        ? Math.max(0, Math.floor(Number(existing.accountExp)))
+        : Math.max(0, Math.floor(profile.accountExp || 0));
+      const prevBest =
+        typeof existing.topBestRank === 'number' && existing.topBestRank >= 1
+          ? Math.floor(existing.topBestRank)
+          : profile.topBestRank ?? null;
+      const prevTop10 = Number.isFinite(Number(existing.top10Count))
+        ? Math.max(0, Math.floor(Number(existing.top10Count)))
+        : profile.top10Count ?? 0;
+      const prevClassicTop10 = Number.isFinite(Number(existing.top10ClassicCount))
+        ? Math.max(0, Math.floor(Number(existing.top10ClassicCount)))
+        : profile.top10ClassicCount ?? 0;
+      const prevRushTop10 = Number.isFinite(Number(existing.top10RushCount))
+        ? Math.max(0, Math.floor(Number(existing.top10RushCount)))
+        : profile.top10RushCount ?? 0;
 
-    const nextTrophies = Math.min(1000000, curTrophies + Math.max(0, claim.trophies));
-    const nextCoins = Math.min(10000000, curCoins + Math.max(0, claim.coins));
-    const nextCrystals = Math.min(10000000, curCrystals + Math.max(0, claim.crystals));
-    const nextExp = Math.min(1_000_000_000, curExp + claimExp);
-    const nextLevel = getAccountLevelInfo(nextExp).level;
+      const topBestRank = prevBest === null ? claim.rank : Math.min(prevBest, claim.rank);
+      const top10Count = prevTop10 + 1;
+      const top10ClassicCount = prevClassicTop10 + (claim.mode === 'classic' ? 1 : 0);
+      const top10RushCount = prevRushTop10 + (claim.mode === 'rush' ? 1 : 0);
+      const shortDate = formatSeasonDateShort(claim.seasonLabel).slice(0, 40);
 
-    tx.update(claimRef, { claimed: true });
-    tx.update(profileRef, {
-      trophies: nextTrophies,
-      coins: nextCoins,
-      crystals: nextCrystals,
-      ...(claimExp > 0 ? { accountExp: nextExp, accountLevel: nextLevel } : {}),
-      topBestRank,
-      top10Count,
-      lastSeasonLabel: claim.seasonLabel.slice(0, 40),
-      updatedAt: serverTimestamp(),
+      const modeRecordPatch: Record<string, unknown> = {};
+      if (includeModeBreakdown) {
+        if (
+          claim.mode === 'classic' &&
+          shouldReplaceSeasonalRecord({
+            mode: 'classic',
+            prevRank: typeof existing.topClassicBestRank === 'number' ? existing.topClassicBestRank : null,
+            prevValue: typeof existing.topClassicBestScore === 'number' ? existing.topClassicBestScore : null,
+            newRank: claim.rank,
+            newValue: claim.value,
+          })
+        ) {
+          modeRecordPatch.topClassicBestRank = claim.rank;
+          if (typeof claim.value === 'number' && claim.value > 0) {
+            modeRecordPatch.topClassicBestScore = Math.min(500_000, Math.floor(claim.value));
+          }
+          modeRecordPatch.topClassicBestDate = shortDate;
+        }
+        if (
+          claim.mode === 'rush' &&
+          shouldReplaceSeasonalRecord({
+            mode: 'rush',
+            prevRank: typeof existing.topRushBestRank === 'number' ? existing.topRushBestRank : null,
+            prevValue: typeof existing.topRushBestTimeMs === 'number' ? existing.topRushBestTimeMs : null,
+            newRank: claim.rank,
+            newValue: claim.value,
+          })
+        ) {
+          modeRecordPatch.topRushBestRank = claim.rank;
+          if (typeof claim.value === 'number' && claim.value >= 1000) {
+            modeRecordPatch.topRushBestTimeMs = Math.max(1000, Math.min(600_000, Math.floor(claim.value)));
+          }
+          modeRecordPatch.topRushBestDate = shortDate;
+        }
+      }
+
+      const nextTrophies = Math.min(1000000, curTrophies + Math.max(0, claim.trophies));
+      const nextCoins = Math.min(10000000, curCoins + Math.max(0, claim.coins));
+      const nextCrystals = Math.min(10000000, curCrystals + Math.max(0, claim.crystals));
+      const nextExp = Math.min(1_000_000_000, curExp + claimExp);
+      const nextLevel = getAccountLevelInfo(nextExp).level;
+
+      tx.update(claimRef, { claimed: true });
+      tx.update(profileRef, {
+        trophies: nextTrophies,
+        coins: nextCoins,
+        crystals: nextCrystals,
+        ...(claimExp > 0 ? { accountExp: nextExp, accountLevel: nextLevel } : {}),
+        topBestRank,
+        top10Count,
+        ...(includeModeBreakdown ? { top10ClassicCount, top10RushCount, ...modeRecordPatch } : {}),
+        lastSeasonLabel: claim.seasonLabel.slice(0, 40),
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        trophies: nextTrophies,
+        coins: nextCoins,
+        crystals: nextCrystals,
+        accountExp: nextExp,
+        accountLevel: nextLevel,
+        topBestRank,
+        top10Count,
+        ...(includeModeBreakdown ? { top10ClassicCount, top10RushCount, ...modeRecordPatch } : {}),
+        lastSeasonLabel: claim.seasonLabel,
+      };
     });
 
-    return {
-      trophies: nextTrophies,
-      coins: nextCoins,
-      crystals: nextCrystals,
-      accountExp: nextExp,
-      accountLevel: nextLevel,
-      topBestRank,
-      top10Count,
-      lastSeasonLabel: claim.seasonLabel,
-    };
-  });
+  let result;
+  try {
+    result = await runClaimTx(true);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (/permission|insufficient/i.test(msg)) {
+      result = await runClaimTx(false);
+    } else {
+      throw err;
+    }
+  }
 
   if (claimExp > 0) {
     const rankLabel = getTitleRank(
@@ -1423,27 +1505,79 @@ export async function claimSeasonReward(
 }
 
 export async function executeWeeklySeasonReset(
-  currentEvents: GlobalEventsConfig
-): Promise<{ seasonLabel: string; classicCount: number; rushCount: number }> {
+  currentEvents: GlobalEventsConfig,
+  options?: { skipIfAlreadyArchived?: boolean }
+): Promise<{
+  seasonLabel: string;
+  classicCount: number;
+  rushCount: number;
+  skipped?: boolean;
+}> {
   const now = Date.now();
   const seasonKey = getCurrentSeasonKey(now);
   const seasonLabel = getSeasonLabel(now);
 
+  if (options?.skipIfAlreadyArchived) {
+    const existingArchive = await getDoc(doc(db, 'season_archives', seasonKey)).catch(() => null);
+    if (existingArchive?.exists()) {
+      if (currentEvents.lastResetSeasonKey !== seasonKey) {
+        await updateGlobalEvents({
+          ...currentEvents,
+          lastResetSeasonKey: seasonKey,
+        });
+      }
+      return {
+        seasonLabel,
+        classicCount: 0,
+        rushCount: 0,
+        skipped: true,
+      };
+    }
+  }
+
+  // Must include where('score', '>=', 1) to satisfy Firestore rule: allow list: if resource.data.score >= 1;
   const [classicSnap, rushSnap] = await Promise.all([
-    getDocs(query(collection(db, 'scores_classic'), orderBy('score', 'desc'), limit(30))),
-    getDocs(query(collection(db, 'scores_rush'), where('height', '==', 80), limit(40))),
+    getDocs(
+      query(
+        collection(db, 'scores_classic'),
+        where('score', '>=', 1),
+        orderBy('score', 'desc'),
+        limit(500)
+      )
+    ),
+    getDocs(query(collection(db, 'scores_rush'), where('height', '==', 80), limit(500))),
   ]);
 
-  const classicSorted = classicSnap.docs
-    .map((d) => ({ id: d.id, data: d.data() }))
-    .sort((a, b) => Number(b.data.score || 0) - Number(a.data.score || 0));
-  const rushSorted = rushSnap.docs
-    .map((d) => ({ id: d.id, data: d.data() }))
-    .sort((a, b) => Number(a.data.timeMs || 999999) - Number(b.data.timeMs || 999999));
+  const classicByUid = new Map<string, { id: string; data: Record<string, unknown> }>();
+  for (const d of classicSnap.docs) {
+    const data = d.data() as Record<string, unknown>;
+    const uid = String(data.uid || d.id);
+    const prev = classicByUid.get(uid);
+    if (!prev || Number(data.score || 0) > Number(prev.data.score || 0)) {
+      classicByUid.set(uid, { id: d.id, data });
+    }
+  }
+  const classicSorted = Array.from(classicByUid.values()).sort(
+    (a, b) => Number(b.data.score || 0) - Number(a.data.score || 0)
+  );
+
+  const rushByUid = new Map<string, { id: string; data: Record<string, unknown> }>();
+  for (const d of rushSnap.docs) {
+    const data = d.data() as Record<string, unknown>;
+    const uid = String(data.uid || d.id);
+    const timeMs = Number(data.timeMs || 999999);
+    const prev = rushByUid.get(uid);
+    if (!prev || timeMs < Number(prev.data.timeMs || 999999)) {
+      rushByUid.set(uid, { id: d.id, data });
+    }
+  }
+  const rushSorted = Array.from(rushByUid.values()).sort(
+    (a, b) => Number(a.data.timeMs || 999999) - Number(b.data.timeMs || 999999)
+  );
 
   const classicWinners: SeasonArchiveWinner[] = [];
   const rushWinners: SeasonArchiveWinner[] = [];
-  const batch = writeBatch(db);
+  const mainBatch = writeBatch(db);
 
   classicSorted.slice(0, 10).forEach((row, idx) => {
     const rank = idx + 1;
@@ -1462,12 +1596,13 @@ export async function executeWeeklySeasonReset(
       expAwarded: reward.exp,
     });
     const claimId = `${seasonKey}_classic_${uid}`;
-    batch.set(doc(db, 'season_claims', claimId), {
+    mainBatch.set(doc(db, 'season_claims', claimId), {
       seasonKey,
       seasonLabel,
       uid,
       mode: 'classic',
       rank,
+      value: Number(row.data.score || 0),
       trophies: reward.trophies,
       coins: reward.coins,
       crystals: reward.crystals,
@@ -1494,12 +1629,13 @@ export async function executeWeeklySeasonReset(
       expAwarded: reward.exp,
     });
     const claimId = `${seasonKey}_rush_${uid}`;
-    batch.set(doc(db, 'season_claims', claimId), {
+    mainBatch.set(doc(db, 'season_claims', claimId), {
       seasonKey,
       seasonLabel,
       uid,
       mode: 'rush',
       rank,
+      value: Number(row.data.timeMs || 0),
       trophies: reward.trophies,
       coins: reward.coins,
       crystals: reward.crystals,
@@ -1516,33 +1652,41 @@ export async function executeWeeklySeasonReset(
     classicWinners,
     rushWinners,
   };
-  batch.set(doc(db, 'season_archives', seasonKey), archive);
+  mainBatch.set(doc(db, 'season_archives', seasonKey), archive);
+  await mainBatch.commit();
+  invalidateSeasonArchivesCache();
 
-  // Clear scores for the new weekly season
-  for (const row of classicSnap.docs) {
-    batch.delete(row.ref);
+  // Clear scores in chunks of <= 400 writes (safe under Firestore's 500-op batch cap)
+  const deleteRefs = [...classicSnap.docs.map((d) => d.ref), ...rushSnap.docs.map((d) => d.ref)];
+  for (let i = 0; i < deleteRefs.length; i += 400) {
+    const delBatch = writeBatch(db);
+    for (const ref of deleteRefs.slice(i, i + 400)) {
+      delBatch.delete(ref);
+    }
+    await delBatch.commit();
   }
-  for (const row of rushSnap.docs) {
-    batch.delete(row.ref);
-  }
 
-  await batch.commit();
-
-  // Save lastResetSeasonKey so Friday reminder updates
+  // Save lastResetSeasonKey so weekly auto-reset & GM reminder stay synced
   await updateGlobalEvents({
     ...currentEvents,
     lastResetSeasonKey: seasonKey,
   });
 
-  // Automatically post winner summary news
-  const topClassic = classicWinners.slice(0, 3).map((w) => `#${w.rank} ${w.name}`).join(', ') || '-';
-  const topRush = rushWinners.slice(0, 3).map((w) => `#${w.rank} ${w.name}`).join(', ') || '-';
-  await publishNews({
-    title: `Juara ${seasonLabel}!`,
-    body: `Papan skor mingguan telah direset!\n\nKlasik Top 3: ${topClassic}\nKilat Puncak Top 3: ${topRush}\n\nPara Top 10 silakan klaim hadiah Trofi, Koin, Crystal & EXP di layar lobi!`,
-    imageDataUrl: null,
-    durationMs: 3 * 24 * 60 * 60 * 1000,
-  });
+  // Automatically post winner summary news when at least one winner exists (non-fatal)
+  if (classicWinners.length > 0 || rushWinners.length > 0) {
+    const topClassic = classicWinners.slice(0, 3).map((w) => `#${w.rank} ${w.name}`).join(', ') || '-';
+    const topRush = rushWinners.slice(0, 3).map((w) => `#${w.rank} ${w.name}`).join(', ') || '-';
+    try {
+      await publishNews({
+        title: `Juara ${seasonLabel}!`,
+        body: `Papan skor mingguan telah direset!\n\nKlasik Top 3: ${topClassic}\nKilat Puncak Top 3: ${topRush}\n\nHadiah Trofi, Koin, Crystal & EXP otomatis masuk ke akun para Top 10 saat membuka game!`,
+        imageDataUrl: null,
+        durationMs: 3 * 24 * 60 * 60 * 1000,
+      });
+    } catch {
+      // Non-fatal: scores and claims already committed
+    }
+  }
 
   return {
     seasonLabel,

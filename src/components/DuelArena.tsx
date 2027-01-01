@@ -540,7 +540,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
     };
   }, [opponentUidForLookup]);
 
-  // Settle Rank Liga trophies (+20 win / -10 loss, min 0) ONLY on public matchmaking; private rooms are friendly (EXP-only)!
+  // Settle Rank Liga trophies (+21 win / -11 loss, min 0) ONLY on public matchmaking; private rooms are friendly (EXP-only)!
   useEffect(() => {
     if (room.status !== 'finished' || !room.winnerUid || trophySettledRef.current) return;
     if (forfeitedRef.current) return; // forfeit already settled before leaving

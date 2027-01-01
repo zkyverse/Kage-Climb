@@ -7,10 +7,15 @@ import {
   Side,
   TrophyLeaderboardEntry,
 } from './types';
-import { getTitleRank } from './ranks';
+import { DUEL_LOSS_TROPHIES, DUEL_WIN_TROPHIES, getTitleRank } from './ranks';
 import { expRequiredForAccountLevel } from './levels';
 import { createInitialGameState, createSeededRng, generateNextSegment } from './logic';
-import { getLatestFridayResetMs } from './seasons';
+import {
+  formatSeasonDateShort,
+  getLatestFridayResetMs,
+  getSeasonLabel,
+  shouldReplaceSeasonalRecord,
+} from './seasons';
 import { GuildJoinMode, GuildRole, expRequiredForGuildLevel } from './guild';
 import {
   GuildEmblemColorId,
@@ -52,6 +57,9 @@ const PROGRESSION_EPOCH_MS = Date.UTC(2026, 11, 1, 0, 0, 0);
 export const BOT_LAUNCH_DATE_MS = Date.UTC(2026, 11, 23, 0, 0, 0);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CYCLE_MS = 3 * 60 * 60 * 1000; // Subtle progression window every 3 hours
+// First post-launch Friday 15:00 WIB season start (25 Des 2026 15:00 WIB = 08:00 UTC)
+// Completes on 1 Jan 2027 15:00 WIB ("Musim 25 Des 2026")
+export const FIRST_COMPLETED_SEASON_START_MS = Date.UTC(2026, 11, 25, 8, 0, 0);
 
 export interface BotGuildSeed {
   id: string;
@@ -121,6 +129,21 @@ export interface BotProfile {
   guildRole: GuildRole | null;
   isOnline: boolean;
   lastSeenAtMs: number;
+  topBestRank: number | null;
+  top10Count: number;
+  top10ClassicCount: number;
+  top10RushCount: number;
+  lastSeasonLabel: string | null;
+  topClassicBestRank: number | null;
+  topClassicBestScore: number | null;
+  topClassicBestDate: string | null;
+  topRushBestRank: number | null;
+  topRushBestTimeMs: number | null;
+  topRushBestDate: string | null;
+  allTimeClassicScore: number;
+  allTimeClassicHeight: number;
+  allTimeClassicCombo: number;
+  allTimeRushTimeMs: number;
   /** Internal seed index for deterministic rotation */
   seedIndex: number;
 }
@@ -518,6 +541,273 @@ function computeBaseTrophies(idx: number): number {
 }
 
 /**
+ * Estimates a physically realistic Classic tree height for a given score based on Kage Climb math:
+ * combo 1..5=1x, 6..11=2x, 12..19=3x, 20..31=4x, 32+=5x + coins (~0.4 pts/step avg).
+ */
+export function estimateClassicHeightForScore(score: number, seedNoise = 0.5): number {
+  const safeScore = Math.max(0, Math.round(score));
+  const noise = Math.max(0, Math.min(1, seedNoise));
+  const ptsPerStep = 5.05 + noise * 0.42; // 5.05..5.47 pts/step
+  const rawHeight = safeScore <= 120 ? safeScore / 2.2 : (safeScore + 65) / ptsPerStep;
+  return Math.max(12, Math.round(rawHeight));
+}
+
+/**
+ * Estimates a realistic Classic best combo proportional to the run height/score.
+ * Example: a 7,000 score (~1,320m) produces ~640–1,200 combo instead of tens.
+ */
+export function estimateClassicBestCombo(score: number, height: number, seedNoise = 0.5): number {
+  const safeHeight = Math.max(12, Math.round(height));
+  const noise = Math.max(0, Math.min(1, seedNoise));
+  if (safeHeight <= 20) {
+    return Math.max(4, Math.min(safeHeight, Math.round(safeHeight * (0.65 + noise * 0.3))));
+  }
+  const safeScore = Math.max(0, score);
+  // Higher scores require long high-multiplier streaks; keep combo believable (48%..92% of height).
+  const minRatio = safeScore >= 4000 ? 0.52 : 0.44;
+  const maxRatio = safeScore >= 4000 ? 0.94 : 0.88;
+  const ratio = minRatio + noise * (maxRatio - minRatio);
+  return Math.max(12, Math.min(safeHeight, Math.round(safeHeight * ratio)));
+}
+
+/**
+ * Estimates a realistic Kilat Puncak (80m Rush) best combo for a finish time in ms.
+ */
+export function estimateRushBestCombo(timeMs: number, seedNoise = 0.5): number {
+  const noise = Math.max(0, Math.min(1, seedNoise));
+  const raw = 74 - (timeMs - 14000) / 360 + (noise - 0.5) * 14;
+  return Math.max(16, Math.min(80, Math.round(raw)));
+}
+
+interface BotSeasonHistoryRecord {
+  topBestRank: number | null;
+  top10Count: number;
+  top10ClassicCount: number;
+  top10RushCount: number;
+  lastSeasonLabel: string | null;
+  topClassicBestRank: number | null;
+  topClassicBestScore: number | null;
+  topClassicBestDate: string | null;
+  topRushBestRank: number | null;
+  topRushBestTimeMs: number | null;
+  topRushBestDate: string | null;
+  bestClassicScore: number;
+  bestClassicHeight: number;
+  bestClassicCombo: number;
+  bestRushTimeMs: number;
+}
+
+const SEASON_HISTORY_CACHE = new Map<string, BotSeasonHistoryRecord[]>();
+
+function computeBotSeasonClassicScore(
+  idx: number,
+  seasonBucket: number,
+  seasonCycle: number,
+  maxClassicCap: number,
+  classicScale: number
+): number {
+  const cRoll = hash01(idx * 149 + 31 + seasonBucket * 5);
+  const rawTargetClassic =
+    cRoll > 0.95
+      ? 5400 + Math.floor(hash01(idx * 61 + 7 + seasonBucket) * 1650)
+      : cRoll > 0.74
+        ? 3400 + Math.floor(hash01(idx * 67 + 11 + seasonBucket) * 1950)
+        : cRoll > 0.36
+          ? 1850 + Math.floor(hash01(idx * 73 + 13 + seasonBucket) * 1550)
+          : 650 + Math.floor(hash01(idx * 79 + 19 + seasonBucket) * 1200);
+  const targetClassic = Math.round(rawTargetClassic * classicScale);
+  let classicScore = Math.min(
+    maxClassicCap,
+    Math.max(
+      260,
+      Math.round(targetClassic * (0.34 + hash01(idx * 193 + seasonBucket) * 0.22))
+    )
+  );
+  for (let b = 1; b <= seasonCycle; b++) {
+    const playedRoll = hash01(idx * 251 + b * 29 + seasonBucket * 13);
+    if (playedRoll < 0.58) continue;
+    const stepFactor = Math.min(1, (b + 1) / 28);
+    const attemptScore = Math.round(
+      targetClassic * (0.42 + 0.58 * stepFactor) * (0.86 + hash01(idx * 263 + b * 31) * 0.22)
+    );
+    classicScore = Math.max(classicScore, Math.min(maxClassicCap, attemptScore));
+  }
+  return classicScore;
+}
+
+function computeBotSeasonRushMs(
+  idx: number,
+  seasonBucket: number,
+  seasonCycle: number,
+  minRushCap: number,
+  maxRushCap: number
+): number {
+  const rRoll = hash01(idx * 167 + 43 + seasonBucket * 7);
+  let targetRushMs =
+    rRoll > 0.945
+      ? 14550 + Math.floor(hash01(idx * 83 + 5 + seasonBucket) * 1150)
+      : rRoll > 0.74
+        ? 15850 + Math.floor(hash01(idx * 89 + 9 + seasonBucket) * 2600)
+        : rRoll > 0.38
+          ? 18500 + Math.floor(hash01(idx * 97 + 13 + seasonBucket) * 4200)
+          : 22800 + Math.floor(hash01(idx * 101 + 17 + seasonBucket) * 6500);
+  if (idx === 1) targetRushMs = 15110;
+  if (idx === 3) targetRushMs = 15210;
+  if (minRushCap < DEFAULT_BOT_MIN_RUSH_MS) {
+    targetRushMs = Math.max(
+      minRushCap + 80,
+      Math.round(targetRushMs * (minRushCap / DEFAULT_BOT_MIN_RUSH_MS))
+    );
+  } else if (minRushCap > DEFAULT_BOT_MIN_RUSH_MS) {
+    targetRushMs = Math.max(
+      minRushCap + 80,
+      targetRushMs + (minRushCap - DEFAULT_BOT_MIN_RUSH_MS)
+    );
+  }
+  const openingPenaltyMs = Math.round(2100 + hash01(idx * 211 + seasonBucket) * 1900);
+  let rushTimeMs = Math.max(minRushCap, Math.min(maxRushCap, targetRushMs + openingPenaltyMs));
+  for (let b = 1; b <= seasonCycle; b++) {
+    const playedRoll = hash01(idx * 271 + b * 37 + seasonBucket * 17);
+    if (playedRoll < 0.62) continue;
+    const stepFactor = Math.min(1, (b + 1) / 28);
+    const remainingPenalty = Math.round(
+      openingPenaltyMs * (1 - stepFactor) * (0.7 + hash01(idx * 281 + b * 41) * 0.5)
+    );
+    const attemptMs = Math.max(minRushCap, Math.min(maxRushCap, targetRushMs + remainingPenalty));
+    rushTimeMs = Math.min(rushTimeMs, attemptMs);
+  }
+  return Math.max(minRushCap, rushTimeMs);
+}
+
+/**
+ * Computes deterministic Top 10 Classic & Rush history across completed Friday 15:00 WIB seasons
+ * so top bots show real seasonal accolades after resets just like real players.
+ */
+function getCompletedSeasonHistoryForBots(
+  currentSeasonStartMs: number,
+  maxClassicCap: number,
+  minRushCap: number,
+  maxRushCap: number
+): BotSeasonHistoryRecord[] {
+  const latestCompletedStartMs = currentSeasonStartMs - 7 * DAY_MS;
+  const cacheKey = `${latestCompletedStartMs}|${maxClassicCap}|${minRushCap}`;
+  const cached = SEASON_HISTORY_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const records: BotSeasonHistoryRecord[] = Array.from({ length: GAMER_USERNAMES.length }, () => ({
+    topBestRank: null,
+    top10Count: 0,
+    top10ClassicCount: 0,
+    top10RushCount: 0,
+    lastSeasonLabel: null,
+    topClassicBestRank: null,
+    topClassicBestScore: null,
+    topClassicBestDate: null,
+    topRushBestRank: null,
+    topRushBestTimeMs: null,
+    topRushBestDate: null,
+    bestClassicScore: 0,
+    bestClassicHeight: 0,
+    bestClassicCombo: 0,
+    bestRushTimeMs: Number.POSITIVE_INFINITY,
+  }));
+
+  if (latestCompletedStartMs >= FIRST_COMPLETED_SEASON_START_MS) {
+    const classicScale =
+      maxClassicCap > DEFAULT_BOT_MAX_CLASSIC ? maxClassicCap / DEFAULT_BOT_MAX_CLASSIC : 1;
+    // Cap lookback to 16 most recent completed seasons for bounded computation
+    const firstStartMs = Math.max(
+      FIRST_COMPLETED_SEASON_START_MS,
+      latestCompletedStartMs - 15 * 7 * DAY_MS
+    );
+
+    for (let sStart = firstStartMs; sStart <= latestCompletedStartMs; sStart += 7 * DAY_MS) {
+      const sBucket = Math.floor(sStart / (7 * DAY_MS));
+      const label = getSeasonLabel(sStart);
+      const shortDate = formatSeasonDateShort(label);
+
+      const allClassic = GAMER_USERNAMES.map((_, idx) => {
+        const score = computeBotSeasonClassicScore(idx, sBucket, 56, maxClassicCap, classicScale);
+        const rec = records[idx];
+        if (score > rec.bestClassicScore) {
+          const h = estimateClassicHeightForScore(score, hash01(idx * 11 + sBucket));
+          rec.bestClassicScore = score;
+          rec.bestClassicHeight = h;
+          rec.bestClassicCombo = estimateClassicBestCombo(score, h, hash01(idx * 15 + sBucket * 3));
+        }
+        return { idx, score };
+      });
+
+      allClassic
+        .sort((a, b) => b.score - a.score || a.idx - b.idx)
+        .slice(0, 10)
+        .forEach((entry, rankIdx) => {
+          const rank = rankIdx + 1;
+          const rec = records[entry.idx];
+          rec.topBestRank = rec.topBestRank === null ? rank : Math.min(rec.topBestRank, rank);
+          rec.top10Count += 1;
+          rec.top10ClassicCount += 1;
+          rec.lastSeasonLabel = label;
+          if (
+            shouldReplaceSeasonalRecord({
+              mode: 'classic',
+              prevRank: rec.topClassicBestRank,
+              prevValue: rec.topClassicBestScore,
+              newRank: rank,
+              newValue: entry.score,
+            })
+          ) {
+            rec.topClassicBestRank = rank;
+            rec.topClassicBestScore = entry.score;
+            rec.topClassicBestDate = shortDate;
+          }
+        });
+
+      const allRush = GAMER_USERNAMES.map((_, idx) => {
+        const timeMs = computeBotSeasonRushMs(idx, sBucket, 56, minRushCap, maxRushCap);
+        const rec = records[idx];
+        if (timeMs < rec.bestRushTimeMs) {
+          rec.bestRushTimeMs = timeMs;
+        }
+        return { idx, timeMs };
+      });
+
+      allRush
+        .sort((a, b) => a.timeMs - b.timeMs || a.idx - b.idx)
+        .slice(0, 10)
+        .forEach((entry, rankIdx) => {
+          const rank = rankIdx + 1;
+          const rec = records[entry.idx];
+          rec.topBestRank = rec.topBestRank === null ? rank : Math.min(rec.topBestRank, rank);
+          rec.top10Count += 1;
+          rec.top10RushCount += 1;
+          rec.lastSeasonLabel = label;
+          if (
+            shouldReplaceSeasonalRecord({
+              mode: 'rush',
+              prevRank: rec.topRushBestRank,
+              prevValue: rec.topRushBestTimeMs,
+              newRank: rank,
+              newValue: entry.timeMs,
+            })
+          ) {
+            rec.topRushBestRank = rank;
+            rec.topRushBestTimeMs = entry.timeMs;
+            rec.topRushBestDate = shortDate;
+          }
+        });
+    }
+  }
+
+  if (SEASON_HISTORY_CACHE.size >= 16) {
+    const oldestKey = SEASON_HISTORY_CACHE.keys().next().value;
+    if (oldestKey) SEASON_HISTORY_CACHE.delete(oldestKey);
+  }
+  SEASON_HISTORY_CACHE.set(cacheKey, records);
+  return records;
+}
+
+/**
  * Builds the full 211-bot snapshot dynamically for a given timestamp.
  * Rankings in Bayangan, Kilat Puncak, Level, and Trofi are deliberately INDEPENDENT
  * so a Legenda Rembulan can sit below a Ninja Kilat on Classic/Rush/Level!
@@ -545,6 +835,12 @@ export function buildDynamicBotRoster(
   const seasonStartMs = getLatestFridayResetMs(nowMs);
   const seasonCycle = Math.min(56, Math.max(0, Math.floor((nowMs - seasonStartMs) / CYCLE_MS)));
   const seasonBucket = Math.floor(seasonStartMs / (7 * DAY_MS));
+  const seasonHistory = getCompletedSeasonHistoryForBots(
+    seasonStartMs,
+    maxClassicCap,
+    minRushCap,
+    maxRushCap
+  );
 
   return GAMER_USERNAMES.map((username, idx) => {
     const slug = slugifyUsername(username);
@@ -556,7 +852,7 @@ export function buildDynamicBotRoster(
     const skin = skins.alts[skinPhase % skins.alts.length];
 
     // Realistic slow cumulative trophy walk over the last 8 cycles (with ~55% offline/idle pauses!)
-    // Guarantees a player at 29 trophies moves slowly (+20 / -10 / 0), NEVER jumping 29 -> 300!
+    // Matches real Duel Kembar rules (+21 win / -11 loss / 0 idle) so trophy values look completely natural!
     const baseTrophies = Math.round(computeBaseTrophies(idx) * trophyScale);
     let walkDelta = 0;
     const lookback = 8;
@@ -567,83 +863,42 @@ export function buildDynamicBotRoster(
       if (activity < 0.55) {
         continue; // Offline / not playing duel during this 3h window -> 0 change
       } else if (activity < 0.82) {
-        walkDelta += 20; // Won a duel match
+        walkDelta += DUEL_WIN_TROPHIES; // Won a duel match (+21)
       } else {
-        walkDelta -= 10; // Lost a duel match
+        walkDelta -= DUEL_LOSS_TROPHIES; // Lost a duel match (-11)
       }
     }
-    const clampedWalk = Math.max(-30, Math.min(60, walkDelta));
+    const clampedWalk = Math.max(-33, Math.min(63, walkDelta));
     const trophies = Math.max(0, Math.min(maxTrophiesCap, baseTrophies + clampedWalk));
 
     // Independent Bayangan (Classic) score: STRICTLY MONOTONIC cumulative MAX inside the Friday season!
     // Once a player hits e.g. 5798, their score either stays at 5798 or climbs slightly until next Friday reset.
-    const cRoll = hash01(idx * 149 + 31 + seasonBucket * 5);
-    const rawTargetClassic =
-      cRoll > 0.95
-        ? 5400 + Math.floor(hash01(idx * 61 + 7 + seasonBucket) * 1650)
-        : cRoll > 0.74
-          ? 3400 + Math.floor(hash01(idx * 67 + 11 + seasonBucket) * 1950)
-          : cRoll > 0.36
-            ? 1850 + Math.floor(hash01(idx * 73 + 13 + seasonBucket) * 1550)
-            : 650 + Math.floor(hash01(idx * 79 + 19 + seasonBucket) * 1200);
-    const targetClassic = Math.round(rawTargetClassic * classicScale);
-    let classicScore = Math.min(
+    const classicScore = computeBotSeasonClassicScore(
+      idx,
+      seasonBucket,
+      seasonCycle,
       maxClassicCap,
-      Math.max(
-        260,
-        Math.round(targetClassic * (0.34 + hash01(idx * 193 + seasonBucket) * 0.22))
-      )
+      classicScale
     );
-    for (let b = 1; b <= seasonCycle; b++) {
-      const playedRoll = hash01(idx * 251 + b * 29 + seasonBucket * 13);
-      if (playedRoll < 0.58) continue; // Offline / resting this 3h window -> keeps exact PB!
-      const stepFactor = Math.min(1, (b + 1) / 28);
-      const attemptScore = Math.round(
-        targetClassic * (0.42 + 0.58 * stepFactor) * (0.86 + hash01(idx * 263 + b * 31) * 0.22)
-      );
-      classicScore = Math.max(classicScore, Math.min(maxClassicCap, attemptScore));
-    }
-    const classicHeight = Math.max(18, Math.round(classicScore / 23.5 + (hash01(idx * 11) - 0.5) * 14));
-    const classicBestCombo = Math.max(4, Math.round(classicHeight / 6.8 + (hash01(idx * 15) - 0.4) * 5));
+    const classicHeight = estimateClassicHeightForScore(classicScore, hash01(idx * 11 + seasonBucket));
+    const classicBestCombo = estimateClassicBestCombo(
+      classicScore,
+      classicHeight,
+      hash01(idx * 15 + seasonBucket * 3)
+    );
     const classicBiome: BiomeId =
-      classicHeight >= 210 ? 'crimson' : classicHeight >= 115 ? 'moonlit' : 'dusk';
+      classicHeight >= 120 ? 'crimson' : classicHeight >= 50 ? 'moonlit' : 'dusk';
 
     // Independent Kilat Puncak (Rush) time: STRICTLY MONOTONIC cumulative MIN inside the Friday season!
     // Once a player sets 15.11s, their time either stays at 15.11s or sharpens slightly — never slows down!
-    const rRoll = hash01(idx * 167 + 43 + seasonBucket * 7);
-    let targetRushMs =
-      rRoll > 0.945
-        ? 14550 + Math.floor(hash01(idx * 83 + 5 + seasonBucket) * 1150)
-        : rRoll > 0.74
-          ? 15850 + Math.floor(hash01(idx * 89 + 9 + seasonBucket) * 2600)
-          : rRoll > 0.38
-            ? 18500 + Math.floor(hash01(idx * 97 + 13 + seasonBucket) * 4200)
-            : 22800 + Math.floor(hash01(idx * 101 + 17 + seasonBucket) * 6500);
-    if (idx === 1) targetRushMs = 15110;
-    if (idx === 3) targetRushMs = 15210;
-    if (minRushCap < DEFAULT_BOT_MIN_RUSH_MS) {
-      targetRushMs = Math.max(
-        minRushCap + 80,
-        Math.round(targetRushMs * (minRushCap / DEFAULT_BOT_MIN_RUSH_MS))
-      );
-    } else if (minRushCap > DEFAULT_BOT_MIN_RUSH_MS) {
-      targetRushMs = Math.max(
-        minRushCap + 80,
-        targetRushMs + (minRushCap - DEFAULT_BOT_MIN_RUSH_MS)
-      );
-    }
-    const openingPenaltyMs = Math.round(2100 + hash01(idx * 211 + seasonBucket) * 1900);
-    let rushTimeMs = Math.max(minRushCap, Math.min(maxRushCap, targetRushMs + openingPenaltyMs));
-    for (let b = 1; b <= seasonCycle; b++) {
-      const playedRoll = hash01(idx * 271 + b * 37 + seasonBucket * 17);
-      if (playedRoll < 0.62) continue; // Offline / resting -> keeps exact PB time!
-      const stepFactor = Math.min(1, (b + 1) / 28);
-      const remainingPenalty = Math.round(openingPenaltyMs * (1 - stepFactor) * (0.7 + hash01(idx * 281 + b * 41) * 0.5));
-      const attemptMs = Math.max(minRushCap, Math.min(maxRushCap, targetRushMs + remainingPenalty));
-      rushTimeMs = Math.min(rushTimeMs, attemptMs);
-    }
-    rushTimeMs = Math.max(minRushCap, rushTimeMs);
-    const rushBestCombo = Math.max(7, Math.min(60, Math.round(42 - (rushTimeMs - 14000) / 520)));
+    const rushTimeMs = computeBotSeasonRushMs(
+      idx,
+      seasonBucket,
+      seasonCycle,
+      minRushCap,
+      maxRushCap
+    );
+    const rushBestCombo = estimateRushBestCombo(rushTimeMs, hash01(idx * 19 + seasonBucket));
 
     // Independent Account Level progression: gentle weekly growth up to GM-configured maxLevel (default 25)
     const lRoll = hash01(idx * 179 + 59);
@@ -711,6 +966,27 @@ export function buildDynamicBotRoster(
       guildRole: assignment ? assignment.role : null,
       isOnline,
       lastSeenAtMs,
+      topBestRank: seasonHistory[idx].topBestRank,
+      top10Count: seasonHistory[idx].top10Count,
+      top10ClassicCount: seasonHistory[idx].top10ClassicCount,
+      top10RushCount: seasonHistory[idx].top10RushCount,
+      lastSeasonLabel: seasonHistory[idx].lastSeasonLabel,
+      topClassicBestRank: seasonHistory[idx].topClassicBestRank,
+      topClassicBestScore: seasonHistory[idx].topClassicBestScore,
+      topClassicBestDate: seasonHistory[idx].topClassicBestDate,
+      topRushBestRank: seasonHistory[idx].topRushBestRank,
+      topRushBestTimeMs: seasonHistory[idx].topRushBestTimeMs,
+      topRushBestDate: seasonHistory[idx].topRushBestDate,
+      allTimeClassicScore: Math.max(seasonHistory[idx].bestClassicScore, classicScore),
+      allTimeClassicHeight:
+        seasonHistory[idx].bestClassicScore > classicScore
+          ? seasonHistory[idx].bestClassicHeight
+          : classicHeight,
+      allTimeClassicCombo:
+        seasonHistory[idx].bestClassicScore > classicScore
+          ? seasonHistory[idx].bestClassicCombo
+          : classicBestCombo,
+      allTimeRushTimeMs: Math.min(seasonHistory[idx].bestRushTimeMs, rushTimeMs),
       seedIndex: idx,
     };
   });

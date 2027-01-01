@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Award, Calendar, Settings, Shield, Swords, Timer, Trophy, X } from 'lucide-react';
-import { findBotByUid, isBotUid } from '../game/bots';
+import { BotConfig, findBotByUid, isBotUid } from '../game/bots';
 import { formatRaceTime } from '../game/types';
 import { getNinjaSkin } from '../game/skins';
 import { drawNinjaSprite } from '../game/sprites';
@@ -13,6 +13,7 @@ import {
   fetchPlayerInspectByUid,
 } from '../services/playerInspectService';
 import { LevelBadge } from './LevelBadge';
+import { SeasonCrestCard } from './SeasonCrestCard';
 import { StyledNickname } from './StyledNickname';
 import { TitleCrestBadge } from './TitleCrestBadge';
 
@@ -23,6 +24,7 @@ interface PlayerInspectModalProps {
   isSelf?: boolean;
   isFriend?: boolean;
   bioEnabled?: boolean;
+  botConfig?: BotConfig | null;
   onBioSaved?: (bio: string) => void;
   onOpenAccountSettings?: () => void;
   onClose: () => void;
@@ -89,6 +91,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
   isSelf = false,
   isFriend = false,
   bioEnabled = false,
+  botConfig = null,
   onBioSaved,
   onOpenAccountSettings,
   onClose,
@@ -113,7 +116,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
     const run = async () => {
       try {
         if (isBotUid(targetUid)) {
-          const bot = findBotByUid(targetUid);
+          const bot = findBotByUid(targetUid, Date.now(), botConfig);
           if (cancelled) return;
           if (!bot) {
             setError('Profil pemain tidak ditemukan.');
@@ -136,9 +139,21 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
               classicBestHeight: bot.classicHeight,
               classicBestCombo: bot.classicBestCombo,
               rushBestTimeMs: bot.rushTimeMs,
-              topBestRank: null,
-              top10Count: 0,
-              lastSeasonLabel: null,
+              topBestRank: bot.topBestRank,
+              top10Count: bot.top10Count,
+              top10ClassicCount: bot.top10ClassicCount,
+              top10RushCount: bot.top10RushCount,
+              lastSeasonLabel: bot.lastSeasonLabel,
+              topClassicBestRank: bot.topClassicBestRank,
+              topClassicBestScore: bot.topClassicBestScore,
+              topClassicBestDate: bot.topClassicBestDate,
+              topRushBestRank: bot.topRushBestRank,
+              topRushBestTimeMs: bot.topRushBestTimeMs,
+              topRushBestDate: bot.topRushBestDate,
+              allTimeClassicScore: bot.allTimeClassicScore,
+              allTimeClassicHeight: bot.allTimeClassicHeight,
+              allTimeClassicCombo: bot.allTimeClassicCombo,
+              allTimeRushTimeMs: bot.allTimeRushTimeMs,
               lastSeenAtMs: bot.lastSeenAtMs,
               isOnline: bot.isOnline,
             });
@@ -167,7 +182,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, targetUid, targetNinjaId]);
+  }, [open, targetUid, targetNinjaId, botConfig]);
 
   if (!open) return null;
 
@@ -206,14 +221,14 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm overflow-hidden rounded-xl border-2 border-[#ffd43b]/60 bg-[#180d29] shadow-[0_0_40px_rgba(124,58,237,0.35)]"
+        className="w-full max-w-[360px] overflow-hidden rounded-xl border-2 border-[#ffd43b]/60 bg-[#180d29] shadow-[0_0_40px_rgba(124,58,237,0.35)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#ffd43b]/25 bg-[#24133d] px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Award className="h-4 w-4 text-[#ffd43b]" />
-            <span className="font-pixel text-[11px] tracking-wider text-[#fff3bf]">
+        <div className="flex items-center justify-between border-b border-[#ffd43b]/25 bg-[#24133d] px-3.5 py-2.5">
+          <div className="flex items-center gap-1.5">
+            <Award className="h-3.5 w-3.5 text-[#ffd43b]" />
+            <span className="font-pixel text-[10px] tracking-wider text-[#fff3bf]">
               {isSelf ? 'PROFIL SAYA' : 'PROFIL SHINOBI'}
             </span>
           </div>
@@ -223,11 +238,11 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
             className="rounded-lg border border-white/15 bg-white/5 p-1 text-white/80 hover:bg-white/15"
             aria-label="Tutup profil"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="max-h-[80vh] overflow-y-auto p-4">
+        <div className="max-h-[82vh] overflow-y-auto p-3">
           {loading && (
             <div className="py-10 text-center text-xs text-[#d6c2ea]">Memuat profil...</div>
           )}
@@ -239,9 +254,9 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
           )}
 
           {!loading && data && (
-            <div className="space-y-3">
+            <div className="space-y-2">
               {/* Top hero card */}
-              <div className="flex items-center gap-3 rounded-xl border border-[#ffd43b]/25 bg-[#221238] p-3">
+              <div className="flex items-center gap-2.5 rounded-xl border border-[#ffd43b]/25 bg-[#221238] p-2.5">
                 <div className="shrink-0">
                   <NinjaInspectPreview skinId={data.equippedSkin} />
                 </div>
@@ -464,78 +479,96 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
               ) : (
                 <>
                   {/* Quick Stats Grid */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-lg border border-[#ffd43b]/20 bg-[#221238]/80 p-2.5">
-                      <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
-                        <Trophy className="h-3.5 w-3.5 text-[#ffd43b]" />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div className="rounded-lg border border-[#ffd43b]/20 bg-[#221238]/80 px-2.5 py-2">
+                      <div className="flex items-center gap-1 text-[9.5px] text-[#cbb6e2]">
+                        <Trophy className="h-3 w-3 text-[#ffd43b]" />
                         <span>Trofi Duel</span>
                       </div>
-                      <div className="mt-1 font-pixel text-[12px] text-[#ffd43b]">
+                      <div className="mt-0.5 font-pixel text-[11px] text-[#ffd43b]">
                         {data.trophies}
                       </div>
                     </div>
 
-                    <div className="rounded-lg border border-[#63e6be]/20 bg-[#221238]/80 p-2.5">
-                      <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
-                        <Shield className="h-3.5 w-3.5 text-[#63e6be]" />
+                    <div className="rounded-lg border border-[#63e6be]/20 bg-[#221238]/80 px-2.5 py-2">
+                      <div className="flex items-center gap-1 text-[9.5px] text-[#cbb6e2]">
+                        <Shield className="h-3 w-3 text-[#63e6be]" />
                         <span>Guild</span>
                       </div>
-                      <div className="mt-1 truncate text-xs font-bold text-[#96f2d7]">
+                      <div className="mt-0.5 truncate text-[11px] font-bold text-[#96f2d7]">
                         {data.guildName || 'Belum Bergabung'}
                       </div>
                     </div>
 
-                    <div className="rounded-lg border border-[#ff8787]/20 bg-[#221238]/80 p-2.5">
-                      <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
-                        <Swords className="h-3.5 w-3.5 text-[#ff8787]" />
-                        <span>Rekor Klasik</span>
+                    <div className="rounded-lg border border-[#ff8787]/20 bg-[#221238]/80 px-2.5 py-2">
+                      <div className="flex items-center gap-1 text-[9.5px] text-[#cbb6e2]">
+                        <Swords className="h-3 w-3 text-[#ff8787]" />
+                        <span>Rekor Bayangan</span>
                       </div>
-                      <div className="mt-1 font-pixel text-[11px] text-[#ffe3e3]">
-                        {data.classicBestScore !== null ? data.classicBestScore : '—'}
+                      <div className="mt-0.5 font-pixel text-[10.5px] text-[#ffe3e3]">
+                        {data.allTimeClassicScore !== null
+                          ? data.allTimeClassicScore.toLocaleString('id-ID')
+                          : '—'}
                       </div>
-                      {data.classicBestHeight !== null && (
-                        <div className="text-[9px] text-[#cbb6e2]">
-                          {data.classicBestHeight}m · Kombo {data.classicBestCombo ?? 0}
+                      {data.allTimeClassicHeight !== null && (
+                        <div className="text-[8.5px] text-[#cbb6e2]">
+                          {data.allTimeClassicHeight}m · Kombo {data.allTimeClassicCombo ?? 0}
                         </div>
                       )}
+                      {data.classicBestScore !== null &&
+                        data.allTimeClassicScore !== null &&
+                        data.classicBestScore < data.allTimeClassicScore && (
+                          <div className="text-[8.5px] text-[#ffc9c9]/80">
+                            Musim ini: {data.classicBestScore.toLocaleString('id-ID')}
+                          </div>
+                        )}
                     </div>
 
-                    <div className="rounded-lg border border-[#74c0fc]/20 bg-[#221238]/80 p-2.5">
-                      <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
-                        <Timer className="h-3.5 w-3.5 text-[#74c0fc]" />
-                        <span>Kilat Puncak</span>
+                    <div className="rounded-lg border border-[#74c0fc]/20 bg-[#221238]/80 px-2.5 py-2">
+                      <div className="flex items-center gap-1 text-[9.5px] text-[#cbb6e2]">
+                        <Timer className="h-3 w-3 text-[#74c0fc]" />
+                        <span>Rekor Kilat</span>
                       </div>
-                      <div className="mt-1 font-pixel text-[11px] text-[#d0ebff]">
-                        {data.rushBestTimeMs !== null ? formatRaceTime(data.rushBestTimeMs) : '—'}
+                      <div className="mt-0.5 font-pixel text-[10.5px] text-[#d0ebff]">
+                        {data.allTimeRushTimeMs !== null ? formatRaceTime(data.allTimeRushTimeMs) : '—'}
                       </div>
+                      {data.rushBestTimeMs !== null &&
+                        data.allTimeRushTimeMs !== null &&
+                        data.rushBestTimeMs > data.allTimeRushTimeMs && (
+                          <div className="text-[8.5px] text-[#a5d8ff]/80">
+                            Musim ini: {formatRaceTime(data.rushBestTimeMs)}
+                          </div>
+                        )}
                     </div>
                   </div>
 
-                  {/* Season Top 10 History */}
-                  <div className="rounded-xl border border-[#b197fc]/35 bg-gradient-to-r from-[#2c154a] to-[#1f1035] p-3">
-                    <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#d0bfff]">
-                      <Award className="h-3.5 w-3.5 text-[#ffd43b]" />
-                      <span>Riwayat Top 10 Musiman</span>
-                    </div>
-                    {data.topBestRank !== null && data.top10Count > 0 ? (
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="rounded-md border border-[#ffd43b]/50 bg-[#ffd43b]/15 px-2 py-1 font-pixel text-[10px] text-[#ffd43b]">
-                          Terbaik #{data.topBestRank}
-                        </span>
-                        <span className="rounded-md border border-[#b197fc]/40 bg-[#b197fc]/15 px-2 py-1 font-semibold text-[#e5dbff]">
-                          {data.top10Count}× Masuk Top 10
-                        </span>
-                        {data.lastSeasonLabel && (
-                          <span className="text-[10px] text-[#c5b3e6]">
-                            Terakhir: {data.lastSeasonLabel}
-                          </span>
-                        )}
+                  {/* Season Top 10 History — Engraved 2-column plaques */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between px-0.5">
+                      <div className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-[#d0bfff]">
+                        <Award className="h-3 w-3 text-[#ffd43b]" />
+                        <span>Prestasi Musiman Terbaik</span>
                       </div>
-                    ) : (
-                      <p className="text-[11px] text-[#b8a5cc]">
-                        Belum pernah meraih peringkat Top 10 musiman.
-                      </p>
-                    )}
+                      {data.top10Count > 0 && (
+                        <span className="text-[9px] font-semibold text-[#b197fc]">
+                          {data.top10Count}× Top 10
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <SeasonCrestCard
+                        mode="classic"
+                        rank={data.topClassicBestRank}
+                        value={data.topClassicBestScore}
+                        dateLabel={data.topClassicBestDate}
+                      />
+                      <SeasonCrestCard
+                        mode="rush"
+                        rank={data.topRushBestRank}
+                        value={data.topRushBestTimeMs}
+                        dateLabel={data.topRushBestDate}
+                      />
+                    </div>
                   </div>
                 </>
               )}

@@ -740,7 +740,15 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
         `Reset ${res.seasonLabel} selesai! (${res.classicCount} Klasik & ${res.rushCount} Kilat dikirim hadiah)`
       );
     } catch (e) {
-      flash('err', e instanceof Error ? e.message : 'Gagal reset musim.');
+      const msg = e instanceof Error ? e.message : 'Gagal reset musim.';
+      if (/permission|insufficient/i.test(msg)) {
+        flash(
+          'err',
+          'Izin Firestore ditolak. Pastikan login memakai email GM Utama (Gmail) & firestore.rules terbaru sudah di-Publish di Firebase Console.'
+        );
+      } else {
+        flash('err', msg);
+      }
     } finally {
       setBusy(false);
     }

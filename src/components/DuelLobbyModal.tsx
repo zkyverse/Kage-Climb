@@ -270,7 +270,7 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
                 />
               </div>
               <p className="text-[11px] text-[#a795b8]">
-                Menang +20 Trofi &amp; +3 Crystal · Kalah -10 Trofi
+                Menang +21 Trofi &amp; +3 Crystal · Kalah -11 Trofi
               </p>
               <button
                 type="button"

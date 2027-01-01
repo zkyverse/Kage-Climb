@@ -1,6 +1,6 @@
 export const GAME_MASTER_EMAIL = 'pandurizky377@gmail.com';
-export const DUEL_WIN_TROPHIES = 20;
-export const DUEL_LOSS_TROPHIES = 10;
+export const DUEL_WIN_TROPHIES = 21;
+export const DUEL_LOSS_TROPHIES = 11;
 
 export type TitleTierId =
   | 'bronze'

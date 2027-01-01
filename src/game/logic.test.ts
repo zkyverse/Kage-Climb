@@ -68,7 +68,14 @@ import {
   canAffordNickStyle,
   isNickStyleUnlocked,
 } from './nickStyles';
-import { getCurrentSeasonKey, getSeasonRewardForRank } from './seasons';
+import {
+  SeasonArchiveDoc,
+  deriveSeasonalHistoryFromArchives,
+  formatSeasonDateShort,
+  getCurrentSeasonKey,
+  getSeasonRewardForRank,
+  shouldReplaceSeasonalRecord,
+} from './seasons';
 import { getEmoteDef, isEmoteUnlocked } from './emotes';
 import {
   MAX_ACCOUNT_LEVEL,
@@ -312,10 +319,10 @@ test('sanitizePlayerName strips unsafe symbols and trims', () => {
   assert.equal(sanitizePlayerName('   '), '');
 });
 
-test('Duel Kembar trophies (+20 win / -10 loss, min 0), title tiers, and Game Master email', () => {
-  assert.equal(applyDuelTrophyDelta(0, true), 20);
-  assert.equal(applyDuelTrophyDelta(20, true), 40);
-  assert.equal(applyDuelTrophyDelta(20, false), 10);
+test('Duel Kembar trophies (+21 win / -11 loss, min 0), title tiers, and Game Master email', () => {
+  assert.equal(applyDuelTrophyDelta(0, true), 21);
+  assert.equal(applyDuelTrophyDelta(21, true), 42);
+  assert.equal(applyDuelTrophyDelta(21, false), 10);
   assert.equal(applyDuelTrophyDelta(5, false), 0);
 
   assert.equal(getTitleRank(0).label, 'Pemula Bayangan');
@@ -1567,6 +1574,192 @@ test('dynamic 200+ bot pool has monotonic season scores, Lv.20 range, Trofi, and
 
   const online = getBotOnlineCount({ enabled: true, count: 20 }, day10);
   assert.ok(online >= 1 && online <= 20);
+
+  // Realistic bot combos: ~7k classic score late in the week has height ~1,200-1,500m and combo >= 500 (never tens!)
+  const jan1PostReset = Date.UTC(2027, 0, 1, 10, 40, 0); // Friday 1 Jan 2027 17:40 WIB (fresh after reset)
+  const jan6LateSeason = Date.UTC(2027, 0, 6, 12, 0, 0); // Wednesday 6 Jan 2027 19:00 WIB (late season)
+  const rJan1 = buildDynamicBotRoster(jan1PostReset);
+  const rJan6 = buildDynamicBotRoster(jan6LateSeason);
+  const topClassicBot = [...rJan6].sort((a, b) => b.classicScore - a.classicScore)[0];
+  assert.ok(topClassicBot.classicScore >= 5000, `expected >= 5000, got ${topClassicBot.classicScore}`);
+  assert.ok(topClassicBot.classicHeight >= 900, `expected height >= 900, got ${topClassicBot.classicHeight}`);
+  assert.ok(
+    topClassicBot.classicBestCombo >= 450 && topClassicBot.classicBestCombo <= topClassicBot.classicHeight,
+    `expected realistic high combo, got ${topClassicBot.classicBestCombo} / ${topClassicBot.classicHeight}`
+  );
+  const topRushBot = [...rJan6].sort((a, b) => a.rushTimeMs - b.rushTimeMs)[0];
+  assert.ok(topRushBot.rushBestCombo >= 45 && topRushBot.rushBestCombo <= 80);
+
+  // Post-reset seasonal Top 10 history: bots that placed Top 10 in "Musim 25 Des 2026" show real badges & breakdown
+  const botsWithHistory = rJan1.filter((b) => b.top10Count > 0 && b.topBestRank !== null);
+  assert.ok(botsWithHistory.length >= 10 && botsWithHistory.length <= 20);
+  assert.ok(botsWithHistory.some((b) => b.topBestRank === 1 && b.lastSeasonLabel === 'Musim 25 Des 2026'));
+  assert.ok(
+    botsWithHistory.every((b) => b.top10ClassicCount + b.top10RushCount === b.top10Count)
+  );
+  assert.ok(
+    rJan1.some(
+      (b) =>
+        b.topClassicBestRank !== null &&
+        b.topClassicBestScore !== null &&
+        b.topClassicBestScore > 0 &&
+        b.topClassicBestDate === '25 Des 2026'
+    ),
+    'expected at least one bot to have topClassicBest* populated for 25 Des 2026'
+  );
+  assert.ok(
+    rJan1.some(
+      (b) =>
+        b.topRushBestRank !== null &&
+        b.topRushBestTimeMs !== null &&
+        b.topRushBestTimeMs >= 1000 &&
+        b.topRushBestDate === '25 Des 2026'
+    ),
+    'expected at least one bot to have topRushBest* populated for 25 Des 2026'
+  );
+  assert.ok(rJan1.some((b) => b.top10Count === 0 && b.topBestRank === null));
+  // All-time records survive Friday reset even when fresh-season current scores are lower
+  assert.ok(
+    rJan1.some((b) => b.allTimeClassicScore > b.classicScore && b.allTimeClassicScore >= 5000),
+    'expected at least one bot to retain a higher all-time Classic score right after reset'
+  );
+  assert.ok(
+    rJan1.some((b) => b.allTimeRushTimeMs < b.rushTimeMs),
+    'expected at least one bot to retain a faster all-time Rush time right after reset'
+  );
+});
+
+test('seasonal best date formatting and rank-first replacement rules work accurately', () => {
+  assert.equal(formatSeasonDateShort('Musim 25 Des 2026'), '25 Des 2026');
+  assert.equal(formatSeasonDateShort('25 Des 2026'), '25 Des 2026');
+
+  // First record always replaces
+  assert.equal(
+    shouldReplaceSeasonalRecord({
+      mode: 'classic',
+      prevRank: null,
+      prevValue: null,
+      newRank: 5,
+      newValue: 3200,
+    }),
+    true
+  );
+  // Better (smaller) rank replaces even if score was lower in another week
+  assert.equal(
+    shouldReplaceSeasonalRecord({
+      mode: 'classic',
+      prevRank: 3,
+      prevValue: 9000,
+      newRank: 1,
+      newValue: 7500,
+    }),
+    true
+  );
+  // Worse (larger) rank never replaces
+  assert.equal(
+    shouldReplaceSeasonalRecord({
+      mode: 'classic',
+      prevRank: 2,
+      prevValue: 5000,
+      newRank: 4,
+      newValue: 9999,
+    }),
+    false
+  );
+  // Tie rank on Classic: higher score replaces, lower/equal does not
+  assert.equal(
+    shouldReplaceSeasonalRecord({
+      mode: 'classic',
+      prevRank: 1,
+      prevValue: 10000,
+      newRank: 1,
+      newValue: 10123,
+    }),
+    true
+  );
+  assert.equal(
+    shouldReplaceSeasonalRecord({
+      mode: 'classic',
+      prevRank: 1,
+      prevValue: 10123,
+      newRank: 1,
+      newValue: 9900,
+    }),
+    false
+  );
+  // Tie rank on Rush: faster (lower) timeMs replaces, slower does not
+  assert.equal(
+    shouldReplaceSeasonalRecord({
+      mode: 'rush',
+      prevRank: 2,
+      prevValue: 15200,
+      newRank: 2,
+      newValue: 14520,
+    }),
+    true
+  );
+  assert.equal(
+    shouldReplaceSeasonalRecord({
+      mode: 'rush',
+      prevRank: 2,
+      prevValue: 14520,
+      newRank: 2,
+      newValue: 16000,
+    }),
+    false
+  );
+
+  // Backfilling real-player plaques directly from season_archives
+  const archives: SeasonArchiveDoc[] = [
+    {
+      seasonKey: 'S20261225',
+      label: 'Musim 25 Des 2026',
+      resetAtMs: Date.UTC(2026, 11, 25, 8, 5, 0),
+      classicWinners: [
+        { uid: 'u1', name: 'SCFTIE', rank: 1, value: 10123, mode: 'classic', trophiesAwarded: 45, coinsAwarded: 80, crystalsAwarded: 8 },
+        { uid: 'u2', name: 'AKU', rank: 3, value: 6500, mode: 'classic', trophiesAwarded: 24, coinsAwarded: 40, crystalsAwarded: 4 },
+      ],
+      rushWinners: [
+        { uid: 'u2', name: 'AKU', rank: 1, value: 14520, mode: 'rush', trophiesAwarded: 45, coinsAwarded: 80, crystalsAwarded: 8 },
+      ],
+    },
+    {
+      seasonKey: 'S20270101',
+      label: 'Musim 1 Jan 2027',
+      resetAtMs: Date.UTC(2027, 0, 1, 8, 5, 0),
+      classicWinners: [
+        // Worse rank (#2) with higher score (12000) must NOT overwrite #1 in topClassicBest*,
+        // while all-time bestClassicScore DOES update to 12000.
+        { uid: 'u1', name: 'SCFTIE', rank: 2, value: 12000, mode: 'classic', trophiesAwarded: 32, coinsAwarded: 55, crystalsAwarded: 6 },
+      ],
+      rushWinners: [
+        // Tie rank (#1) with faster time (13900ms) DOES overwrite 14520ms.
+        { uid: 'u2', name: 'AKU', rank: 1, value: 13900, mode: 'rush', trophiesAwarded: 45, coinsAwarded: 80, crystalsAwarded: 8 },
+      ],
+    },
+  ];
+  const u1Hist = deriveSeasonalHistoryFromArchives('u1', archives);
+  assert.equal(u1Hist.topClassicBestRank, 1);
+  assert.equal(u1Hist.topClassicBestScore, 10123);
+  assert.equal(u1Hist.topClassicBestDate, '25 Des 2026');
+  assert.equal(u1Hist.bestClassicScore, 12000);
+  assert.equal(u1Hist.topRushBestRank, null);
+  assert.equal(u1Hist.top10Count, 2);
+  assert.equal(u1Hist.top10ClassicCount, 2);
+  assert.equal(u1Hist.top10RushCount, 0);
+  assert.equal(u1Hist.lastSeasonLabel, 'Musim 1 Jan 2027');
+
+  const u2Hist = deriveSeasonalHistoryFromArchives('u2', archives);
+  assert.equal(u2Hist.topBestRank, 1);
+  assert.equal(u2Hist.topClassicBestRank, 3);
+  assert.equal(u2Hist.topClassicBestScore, 6500);
+  assert.equal(u2Hist.topClassicBestDate, '25 Des 2026');
+  assert.equal(u2Hist.topRushBestRank, 1);
+  assert.equal(u2Hist.topRushBestTimeMs, 13900);
+  assert.equal(u2Hist.topRushBestDate, '1 Jan 2027');
+  assert.equal(u2Hist.top10Count, 3);
+  assert.equal(u2Hist.top10ClassicCount, 1);
+  assert.equal(u2Hist.top10RushCount, 2);
 });
 
 test('abstract duel matchmaking wait varies and AI skill scales by trophy tier', () => {
@@ -1652,6 +1845,14 @@ test('chat timestamps, 5-minute grouping, friend duel invite tags, and GM bot ma
   assert.equal(shouldReauthTelegramAccount('tg_111', 'tg_222'), true);
   assert.equal(shouldReauthTelegramAccount('google_uid_abc', 'tg_222'), false);
   assert.equal(shouldReauthTelegramAccount('tg_111', null), false);
+
+  const { isSeasonResetDue } = await import('./seasons');
+  const fri1459Wib = Date.UTC(2027, 0, 1, 7, 59, 0);
+  const fri1501Wib = Date.UTC(2027, 0, 1, 8, 1, 0);
+  const prevKey = getCurrentSeasonKey(fri1459Wib);
+  assert.equal(isSeasonResetDue(fri1459Wib, prevKey), false);
+  assert.equal(isSeasonResetDue(fri1501Wib, prevKey), true);
+  assert.equal(isSeasonResetDue(fri1501Wib, getCurrentSeasonKey(fri1501Wib)), false);
 
   const invite = formatDuelInviteText('ab12cd');
   assert.equal(invite, '[[DUEL_INVITE:AB12CD]]');

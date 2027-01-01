@@ -3,6 +3,7 @@ import { getBotOnlineCount } from '../../game/bots';
 import { GlobalEventsConfig } from '../../game/events';
 import {
   PresenceEntry,
+  computeChatTimestampVisibility,
   formatChatTime,
   formatDuelInviteText,
   formatLastSeen,
@@ -415,71 +416,80 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
             </p>
           ) : (
             <div className="flex flex-col">
-              {messages.map((m, idx) => {
-                const mine = m.senderUid === profile.uid;
-                const sameAsPrev = isSameSenderAsPrevious(messages, idx);
-                const inviteRoomId = parseDuelInviteText(m.text);
-                const timeLabel = formatChatTime(m.createdAtMs, nowMs);
-                return (
-                  <div
-                    key={m.id}
-                    className={`flex flex-col ${mine ? 'items-end' : 'items-start'} ${
-                      idx === 0 ? '' : sameAsPrev ? 'mt-0.5' : 'mt-2.5'
-                    }`}
-                  >
-                    {!sameAsPrev && (
-                      <span className="mb-0.5 text-[10px] font-semibold text-[#b8a5cc]">
-                        {mine ? (
-                          'Kamu'
-                        ) : (
-                          <StyledNickname
-                            name={m.senderName}
-                            nickStyleId={m.senderNickStyle}
-                            isGameMaster={Boolean(m.senderIsGameMaster)}
-                            className="font-semibold"
-                            wingClassName="h-3 w-3"
-                          />
-                        )}
-                      </span>
-                    )}
-                    {inviteRoomId ? (
-                      <FriendDuelInviteCard
-                        roomId={inviteRoomId}
-                        mine={mine}
-                        profile={profile}
-                        friendName={activeFriend.friendName}
-                        declined={Boolean(declinedInviteIds[inviteRoomId])}
-                        onDeclineLocal={() =>
-                          setDeclinedInviteIds((prev) => ({ ...prev, [inviteRoomId]: true }))
-                        }
-                        onDeclineSendText={() => {
-                          void sendFriendMessage(
-                            activeFriend.pairId,
-                            profile,
-                            'Tantangan duel ditolak.'
-                          ).catch(() => undefined);
-                        }}
-                        onEnterDuel={onStartFriendDuel}
-                      />
-                    ) : (
+              {(() => {
+                const showTimestampFlags = computeChatTimestampVisibility(messages);
+                return messages.map((m, idx) => {
+                  const mine = m.senderUid === profile.uid;
+                  const showTime = showTimestampFlags[idx];
+                  const sameAsPrev = !showTime && isSameSenderAsPrevious(messages, idx);
+                  const inviteRoomId = parseDuelInviteText(m.text);
+                  const timeLabel = showTime ? formatChatTime(m.createdAtMs, nowMs) : '';
+                  return (
+                    <React.Fragment key={m.id}>
+                      {timeLabel && (
+                        <div
+                          className={`flex justify-center ${idx === 0 ? 'mb-1.5' : 'my-2.5'}`}
+                        >
+                          <span className="border border-[#3b242e] bg-[#1e1530] px-2 py-0.5 text-[9px] font-semibold text-[#b8a5cc] tabular-nums">
+                            {timeLabel}
+                          </span>
+                        </div>
+                      )}
                       <div
-                        className={`max-w-[82%] break-words px-2.5 py-1.5 text-xs ${
-                          mine
-                            ? 'border border-[#d4a359] bg-[#4a2634] text-[#fff9e6]'
-                            : 'border border-[#3f3159] bg-[#241a38] text-[#f1e9fa]'
+                        className={`flex flex-col ${mine ? 'items-end' : 'items-start'} ${
+                          idx === 0 || showTime ? '' : sameAsPrev ? 'mt-0.5' : 'mt-2.5'
                         }`}
                       >
-                        {m.text}
+                        {!sameAsPrev && (
+                          <span className="mb-0.5 text-[10px] font-semibold text-[#b8a5cc]">
+                            {mine ? (
+                              'Kamu'
+                            ) : (
+                              <StyledNickname
+                                name={m.senderName}
+                                nickStyleId={m.senderNickStyle}
+                                isGameMaster={Boolean(m.senderIsGameMaster)}
+                                className="font-semibold"
+                                wingClassName="h-3 w-3"
+                              />
+                            )}
+                          </span>
+                        )}
+                        {inviteRoomId ? (
+                          <FriendDuelInviteCard
+                            roomId={inviteRoomId}
+                            mine={mine}
+                            profile={profile}
+                            friendName={activeFriend.friendName}
+                            declined={Boolean(declinedInviteIds[inviteRoomId])}
+                            onDeclineLocal={() =>
+                              setDeclinedInviteIds((prev) => ({ ...prev, [inviteRoomId]: true }))
+                            }
+                            onDeclineSendText={() => {
+                              void sendFriendMessage(
+                                activeFriend.pairId,
+                                profile,
+                                'Tantangan duel ditolak.'
+                              ).catch(() => undefined);
+                            }}
+                            onEnterDuel={onStartFriendDuel}
+                          />
+                        ) : (
+                          <div
+                            className={`max-w-[82%] break-words px-2.5 py-1.5 text-xs ${
+                              mine
+                                ? 'border border-[#d4a359] bg-[#4a2634] text-[#fff9e6]'
+                                : 'border border-[#3f3159] bg-[#241a38] text-[#f1e9fa]'
+                            }`}
+                          >
+                            {m.text}
+                          </div>
+                        )}
                       </div>
-                    )}
-                    {timeLabel && (
-                      <span className="mt-0.5 text-[9px] font-medium text-[#9c8ab0] tabular-nums">
-                        {timeLabel}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
+                    </React.Fragment>
+                  );
+                });
+              })()}
             </div>
           )}
           <div ref={endRef} />

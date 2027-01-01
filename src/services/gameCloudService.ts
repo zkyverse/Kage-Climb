@@ -221,6 +221,24 @@ export async function submitCloudClassicScore(payload: {
       isGameMaster: Boolean(payload.isGameMaster),
       createdAt: serverTimestamp(),
     });
+    // Best-effort permanent all-time Classic record so it survives weekly Friday resets
+    try {
+      const profileRef = doc(db, 'users', payload.uid, 'public', 'profile');
+      const pSnap = await getDoc(profileRef);
+      if (pSnap.exists()) {
+        const prev = Number(pSnap.data().allTimeClassicScore || 0);
+        if (safeScore > prev) {
+          await updateDoc(profileRef, {
+            allTimeClassicScore: safeScore,
+            allTimeClassicHeight: Math.min(50000, Math.max(1, Math.round(payload.height))),
+            allTimeClassicCombo: Math.min(50000, Math.max(0, Math.round(payload.bestCombo))),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    } catch {
+      // Non-fatal (e.g. before updated firestore.rules are published)
+    }
     return { id: payload.uid, updated: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -294,6 +312,23 @@ export async function submitCloudRushScore(payload: {
       isGameMaster: Boolean(payload.isGameMaster),
       createdAt: serverTimestamp(),
     });
+    // Best-effort permanent all-time Rush record so it survives weekly Friday resets
+    try {
+      const profileRef = doc(db, 'users', payload.uid, 'public', 'profile');
+      const pSnap = await getDoc(profileRef);
+      if (pSnap.exists()) {
+        const rawPrev = pSnap.data().allTimeRushTimeMs;
+        const prev = typeof rawPrev === 'number' && rawPrev >= 1000 ? rawPrev : null;
+        if (prev === null || safeTimeMs < prev) {
+          await updateDoc(profileRef, {
+            allTimeRushTimeMs: safeTimeMs,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    } catch {
+      // Non-fatal (e.g. before updated firestore.rules are published)
+    }
     return { id: payload.uid, updated: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

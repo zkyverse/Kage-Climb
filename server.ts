@@ -7,7 +7,16 @@ import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { applicationDefault, cert, getApps, initializeApp, type App as AdminApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import { FieldValue, getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
 import { GAME_MASTER_EMAIL } from './src/game/ranks.ts';
+import {
+  formatSeasonDateShort,
+  getCurrentSeasonKey,
+  getSeasonLabel,
+  getSeasonRewardForRank,
+  isSeasonResetDue,
+  shouldReplaceSeasonalRecord,
+} from './src/game/seasons.ts';
 import {
   SKIN_AI_JSON_SCHEMA,
   sanitizeGeneratedSkinBlueprint,
@@ -661,7 +670,401 @@ async function startServer(): Promise<void> {
   app.listen(PORT, HOST, () => {
     console.log(`Kage Climb server running on http://${HOST}:${PORT}`);
     void configureTelegramBotOnStartup();
+    startWeeklySeasonResetScheduler();
   });
+}
+
+let autoSeasonResetRunning = false;
+
+async function runAutoWeeklySeasonResetIfDue(): Promise<void> {
+  if (autoSeasonResetRunning) return;
+  const adminApp = getFirebaseAdminApp();
+  if (!adminApp) return;
+
+  autoSeasonResetRunning = true;
+  try {
+    const db = getAdminFirestore(adminApp);
+    const now = Date.now();
+    const seasonKey = getCurrentSeasonKey(now);
+    const eventsRef = db.collection('global_config').doc('events');
+    const eventsSnap = await eventsRef.get();
+    const lastResetKey = eventsSnap.exists
+      ? typeof eventsSnap.data()?.lastResetSeasonKey === 'string'
+        ? (eventsSnap.data()?.lastResetSeasonKey as string)
+        : null
+      : null;
+
+    if (!isSeasonResetDue(now, lastResetKey)) {
+      return;
+    }
+
+    const archiveRef = db.collection('season_archives').doc(seasonKey);
+    const archiveSnap = await archiveRef.get();
+    if (archiveSnap.exists) {
+      await eventsRef.set(
+        { lastResetSeasonKey: seasonKey, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true }
+      );
+      return;
+    }
+
+    const seasonLabel = getSeasonLabel(now);
+    const shortSeasonDate = formatSeasonDateShort(seasonLabel);
+    const [classicSnap, rushSnap] = await Promise.all([
+      db.collection('scores_classic').where('score', '>=', 1).orderBy('score', 'desc').limit(500).get(),
+      db.collection('scores_rush').where('height', '==', 80).limit(500).get(),
+    ]);
+
+    const classicByUid = new Map<string, { id: string; ref: FirebaseFirestore.DocumentReference; data: FirebaseFirestore.DocumentData }>();
+    for (const d of classicSnap.docs) {
+      const data = d.data();
+      const uid = String(data.uid || d.id);
+      const prev = classicByUid.get(uid);
+      if (!prev || Number(data.score || 0) > Number(prev.data.score || 0)) {
+        classicByUid.set(uid, { id: d.id, ref: d.ref, data });
+      }
+    }
+    const classicSorted = Array.from(classicByUid.values()).sort(
+      (a, b) => Number(b.data.score || 0) - Number(a.data.score || 0)
+    );
+
+    const rushByUid = new Map<string, { id: string; ref: FirebaseFirestore.DocumentReference; data: FirebaseFirestore.DocumentData }>();
+    for (const d of rushSnap.docs) {
+      const data = d.data();
+      const uid = String(data.uid || d.id);
+      const prev = rushByUid.get(uid);
+      if (!prev || Number(data.timeMs || 999999) < Number(prev.data.timeMs || 999999)) {
+        rushByUid.set(uid, { id: d.id, ref: d.ref, data });
+      }
+    }
+    const rushSorted = Array.from(rushByUid.values()).sort(
+      (a, b) => Number(a.data.timeMs || 999999) - Number(b.data.timeMs || 999999)
+    );
+
+    const classicWinners: Array<Record<string, unknown>> = [];
+    const rushWinners: Array<Record<string, unknown>> = [];
+    const mainBatch = db.batch();
+
+    type WinnerGrant = {
+      uid: string;
+      trophies: number;
+      coins: number;
+      crystals: number;
+      exp: number;
+      bestRank: number;
+      classicCount: number;
+      rushCount: number;
+      classicRank: number | null;
+      classicScore: number | null;
+      classicHeight: number | null;
+      classicCombo: number | null;
+      rushRank: number | null;
+      rushTimeMs: number | null;
+    };
+    const grantsByUid = new Map<string, WinnerGrant>();
+    const ensureGrant = (uid: string, rank: number): WinnerGrant => {
+      let g = grantsByUid.get(uid);
+      if (!g) {
+        g = {
+          uid,
+          trophies: 0,
+          coins: 0,
+          crystals: 0,
+          exp: 0,
+          bestRank: rank,
+          classicCount: 0,
+          rushCount: 0,
+          classicRank: null,
+          classicScore: null,
+          classicHeight: null,
+          classicCombo: null,
+          rushRank: null,
+          rushTimeMs: null,
+        };
+        grantsByUid.set(uid, g);
+      } else {
+        g.bestRank = Math.min(g.bestRank, rank);
+      }
+      return g;
+    };
+
+    const topClassicRows = classicSorted.slice(0, 10);
+    topClassicRows.forEach((row, idx) => {
+      const rank = idx + 1;
+      const reward = getSeasonRewardForRank(rank);
+      const uid = String(row.data.uid || row.id);
+      const name = String(row.data.playerName || 'Ninja');
+      const score = Number(row.data.score || 0);
+      const height = Number(row.data.height || 0);
+      const combo = Number(row.data.bestCombo || 0);
+      classicWinners.push({
+        uid,
+        name,
+        rank,
+        value: score,
+        mode: 'classic',
+        trophiesAwarded: reward.trophies,
+        coinsAwarded: reward.coins,
+        crystalsAwarded: reward.crystals,
+        expAwarded: reward.exp,
+      });
+      const g = ensureGrant(uid, rank);
+      g.trophies += reward.trophies;
+      g.coins += reward.coins;
+      g.crystals += reward.crystals;
+      g.exp += reward.exp;
+      g.classicCount += 1;
+      if (g.classicRank === null || rank < g.classicRank) {
+        g.classicRank = rank;
+      }
+      if (score > 0 && (g.classicScore === null || score > g.classicScore)) {
+        g.classicScore = score;
+        g.classicHeight = height;
+        g.classicCombo = combo;
+      }
+    });
+
+    const topRushRows = rushSorted.slice(0, 10);
+    topRushRows.forEach((row, idx) => {
+      const rank = idx + 1;
+      const reward = getSeasonRewardForRank(rank);
+      const uid = String(row.data.uid || row.id);
+      const name = String(row.data.playerName || 'Ninja');
+      const timeMs = Number(row.data.timeMs || 0);
+      rushWinners.push({
+        uid,
+        name,
+        rank,
+        value: timeMs,
+        mode: 'rush',
+        trophiesAwarded: reward.trophies,
+        coinsAwarded: reward.coins,
+        crystalsAwarded: reward.crystals,
+        expAwarded: reward.exp,
+      });
+      const g = ensureGrant(uid, rank);
+      g.trophies += reward.trophies;
+      g.coins += reward.coins;
+      g.crystals += reward.crystals;
+      g.exp += reward.exp;
+      g.rushCount += 1;
+      if (g.rushRank === null || rank < g.rushRank) {
+        g.rushRank = rank;
+      }
+      if (timeMs >= 1000 && (g.rushTimeMs === null || timeMs < g.rushTimeMs)) {
+        g.rushTimeMs = timeMs;
+      }
+    });
+
+    // Directly credit every Top 10 winner's profile (no manual Claim button needed!)
+    const { getAccountLevelInfo } = await import('./src/game/levels.ts');
+    const grantedUids = new Set<string>();
+    for (const g of grantsByUid.values()) {
+      const profileRef = db.collection('users').doc(g.uid).collection('public').doc('profile');
+      try {
+        const applied = await db.runTransaction(async (tx) => {
+          const pSnap = await tx.get(profileRef);
+          if (!pSnap.exists) return false;
+          const d = pSnap.data() || {};
+          const curTrophies = Math.max(0, Math.floor(Number(d.trophies || 0)));
+          const curCoins = Math.max(0, Math.floor(Number(d.coins || 0)));
+          const curCrystals = Math.max(0, Math.floor(Number(d.crystals || 0)));
+          const curExp = Math.max(0, Math.floor(Number(d.accountExp || 0)));
+          const prevBestRank =
+            typeof d.topBestRank === 'number' && d.topBestRank >= 1 ? Math.floor(d.topBestRank) : null;
+          const prevTop10 = Math.max(0, Math.floor(Number(d.top10Count || 0)));
+          const prevTop10Classic = Math.max(0, Math.floor(Number(d.top10ClassicCount || 0)));
+          const prevTop10Rush = Math.max(0, Math.floor(Number(d.top10RushCount || 0)));
+          const nextExp = Math.min(1_000_000_000, curExp + g.exp);
+          const nextLevel = getAccountLevelInfo(nextExp).level;
+
+          const updatePayload: Record<string, unknown> = {
+            trophies: Math.min(1_000_000, curTrophies + g.trophies),
+            coins: Math.min(10_000_000, curCoins + g.coins),
+            crystals: Math.min(10_000_000, curCrystals + g.crystals),
+            accountExp: nextExp,
+            accountLevel: nextLevel,
+            topBestRank: prevBestRank === null ? g.bestRank : Math.min(prevBestRank, g.bestRank),
+            top10Count: Math.min(10_000, prevTop10 + g.classicCount + g.rushCount),
+            top10ClassicCount: Math.min(10_000, prevTop10Classic + g.classicCount),
+            top10RushCount: Math.min(10_000, prevTop10Rush + g.rushCount),
+            lastSeasonLabel: seasonLabel.slice(0, 40),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          const prevAllClassic =
+            typeof d.allTimeClassicScore === 'number' ? Math.floor(d.allTimeClassicScore) : 0;
+          if (g.classicScore !== null && g.classicScore > prevAllClassic) {
+            updatePayload.allTimeClassicScore = Math.min(500_000, Math.floor(g.classicScore));
+            updatePayload.allTimeClassicHeight = Math.min(50_000, Math.floor(g.classicHeight || 0));
+            updatePayload.allTimeClassicCombo = Math.min(50_000, Math.floor(g.classicCombo || 0));
+          }
+          const prevAllRush =
+            typeof d.allTimeRushTimeMs === 'number' && d.allTimeRushTimeMs >= 1000
+              ? Math.floor(d.allTimeRushTimeMs)
+              : null;
+          if (g.rushTimeMs !== null && (prevAllRush === null || g.rushTimeMs < prevAllRush)) {
+            updatePayload.allTimeRushTimeMs = Math.max(1000, Math.min(600_000, Math.floor(g.rushTimeMs)));
+          }
+          if (
+            g.classicRank !== null &&
+            shouldReplaceSeasonalRecord({
+              mode: 'classic',
+              prevRank: typeof d.topClassicBestRank === 'number' ? d.topClassicBestRank : null,
+              prevValue: typeof d.topClassicBestScore === 'number' ? d.topClassicBestScore : null,
+              newRank: g.classicRank,
+              newValue: g.classicScore,
+            })
+          ) {
+            updatePayload.topClassicBestRank = g.classicRank;
+            if (g.classicScore !== null && g.classicScore > 0) {
+              updatePayload.topClassicBestScore = Math.min(500_000, Math.floor(g.classicScore));
+            }
+            updatePayload.topClassicBestDate = shortSeasonDate.slice(0, 40);
+          }
+          if (
+            g.rushRank !== null &&
+            shouldReplaceSeasonalRecord({
+              mode: 'rush',
+              prevRank: typeof d.topRushBestRank === 'number' ? d.topRushBestRank : null,
+              prevValue: typeof d.topRushBestTimeMs === 'number' ? d.topRushBestTimeMs : null,
+              newRank: g.rushRank,
+              newValue: g.rushTimeMs,
+            })
+          ) {
+            updatePayload.topRushBestRank = g.rushRank;
+            if (g.rushTimeMs !== null && g.rushTimeMs >= 1000) {
+              updatePayload.topRushBestTimeMs = Math.max(1000, Math.min(600_000, Math.floor(g.rushTimeMs)));
+            }
+            updatePayload.topRushBestDate = shortSeasonDate.slice(0, 40);
+          }
+          tx.update(profileRef, updatePayload);
+          return true;
+        });
+        if (applied) grantedUids.add(g.uid);
+      } catch (grantErr) {
+        console.warn(`[season-reset] Auto-grant skipped for ${g.uid}:`, grantErr);
+      }
+    }
+
+    // Write season_claims marked claimed ONLY when the direct grant transaction succeeded;
+    // otherwise leave claimed: false so the client auto-claim completes it on next open!
+    topClassicRows.forEach((row, idx) => {
+      const rank = idx + 1;
+      const reward = getSeasonRewardForRank(rank);
+      const uid = String(row.data.uid || row.id);
+      const score = Number(row.data.score || 0);
+      const granted = grantedUids.has(uid);
+      mainBatch.set(db.collection('season_claims').doc(`${seasonKey}_classic_${uid}`), {
+        seasonKey,
+        seasonLabel,
+        uid,
+        mode: 'classic',
+        rank,
+        value: score,
+        trophies: reward.trophies,
+        coins: reward.coins,
+        crystals: reward.crystals,
+        exp: reward.exp,
+        claimed: granted,
+        autoGranted: granted,
+        createdAtMs: now,
+      });
+    });
+
+    topRushRows.forEach((row, idx) => {
+      const rank = idx + 1;
+      const reward = getSeasonRewardForRank(rank);
+      const uid = String(row.data.uid || row.id);
+      const timeMs = Number(row.data.timeMs || 0);
+      const granted = grantedUids.has(uid);
+      mainBatch.set(db.collection('season_claims').doc(`${seasonKey}_rush_${uid}`), {
+        seasonKey,
+        seasonLabel,
+        uid,
+        mode: 'rush',
+        rank,
+        value: timeMs,
+        trophies: reward.trophies,
+        coins: reward.coins,
+        crystals: reward.crystals,
+        exp: reward.exp,
+        claimed: granted,
+        autoGranted: granted,
+        createdAtMs: now,
+      });
+    });
+
+    mainBatch.set(archiveRef, {
+      seasonKey,
+      label: seasonLabel,
+      resetAtMs: now,
+      classicWinners,
+      rushWinners,
+    });
+    mainBatch.set(
+      eventsRef,
+      { lastResetSeasonKey: seasonKey, updatedAt: FieldValue.serverTimestamp() },
+      { merge: true }
+    );
+    await mainBatch.commit();
+
+    const deleteRefs = [...classicSnap.docs.map((d) => d.ref), ...rushSnap.docs.map((d) => d.ref)];
+    for (let i = 0; i < deleteRefs.length; i += 400) {
+      const delBatch = db.batch();
+      for (const ref of deleteRefs.slice(i, i + 400)) {
+        delBatch.delete(ref);
+      }
+      await delBatch.commit();
+    }
+
+    if (classicWinners.length > 0 || rushWinners.length > 0) {
+      const topClassic =
+        classicWinners
+          .slice(0, 3)
+          .map((w) => `#${String(w.rank)} ${String(w.name)}`)
+          .join(', ') || '-';
+      const topRush =
+        rushWinners
+          .slice(0, 3)
+          .map((w) => `#${String(w.rank)} ${String(w.name)}`)
+          .join(', ') || '-';
+      await db.collection('news').add({
+        title: `Juara ${seasonLabel}!`,
+        body: `Papan skor mingguan telah direset otomatis!\n\nKlasik Top 3: ${topClassic}\nKilat Puncak Top 3: ${topRush}\n\nHadiah Trofi, Koin, Crystal & EXP telah otomatis masuk ke akun para Top 10!`,
+        imageDataUrl: null,
+        authorName: 'Game Master',
+        expiresAtMs: now + 3 * 24 * 60 * 60 * 1000,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+
+    console.log(
+      `[season-reset] auto reset completed for ${seasonKey} (${classicWinners.length} classic, ${rushWinners.length} rush winners)`
+    );
+  } catch (err) {
+    console.error('[season-reset] auto reset failed:', err instanceof Error ? err.message : 'unknown');
+  } finally {
+    autoSeasonResetRunning = false;
+  }
+}
+
+function startWeeklySeasonResetScheduler(): void {
+  const isHostedRuntime =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+    Boolean(process.env.RAILWAY_PUBLIC_DOMAIN);
+  if (!isHostedRuntime) return;
+  if (!getFirebaseAdminApp()) return;
+
+  const initialTimer = setTimeout(() => {
+    void runAutoWeeklySeasonResetIfDue();
+  }, 15_000);
+  initialTimer.unref();
+
+  const intervalTimer = setInterval(() => {
+    void runAutoWeeklySeasonResetIfDue();
+  }, 5 * 60_000);
+  intervalTimer.unref();
 }
 
 void startServer();

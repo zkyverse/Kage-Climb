@@ -55,7 +55,19 @@ export interface PlayerProfile {
   lastPlayedAtMs?: number | null;
   topBestRank?: number | null;
   top10Count?: number;
+  top10ClassicCount?: number;
+  top10RushCount?: number;
   lastSeasonLabel?: string | null;
+  topClassicBestRank?: number | null;
+  topClassicBestScore?: number | null;
+  topClassicBestDate?: string | null;
+  topRushBestRank?: number | null;
+  topRushBestTimeMs?: number | null;
+  topRushBestDate?: string | null;
+  allTimeClassicScore?: number | null;
+  allTimeClassicHeight?: number | null;
+  allTimeClassicCombo?: number | null;
+  allTimeRushTimeMs?: number | null;
 }
 
 const LOCAL_ID_EMAIL_MAP_KEY = 'kage_climb_id_email_map_v1';
@@ -249,8 +261,50 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
     const top10Count = Number.isFinite(Number(existingPublic.top10Count))
       ? Math.max(0, Math.floor(Number(existingPublic.top10Count)))
       : 0;
+    const top10ClassicCount = Number.isFinite(Number(existingPublic.top10ClassicCount))
+      ? Math.max(0, Math.floor(Number(existingPublic.top10ClassicCount)))
+      : 0;
+    const top10RushCount = Number.isFinite(Number(existingPublic.top10RushCount))
+      ? Math.max(0, Math.floor(Number(existingPublic.top10RushCount)))
+      : 0;
     const lastSeasonLabel =
       typeof existingPublic.lastSeasonLabel === 'string' ? existingPublic.lastSeasonLabel : null;
+    const topClassicBestRank =
+      typeof existingPublic.topClassicBestRank === 'number' && existingPublic.topClassicBestRank >= 1
+        ? Math.floor(existingPublic.topClassicBestRank)
+        : null;
+    const topClassicBestScore =
+      typeof existingPublic.topClassicBestScore === 'number' && existingPublic.topClassicBestScore >= 0
+        ? Math.floor(existingPublic.topClassicBestScore)
+        : null;
+    const topClassicBestDate =
+      typeof existingPublic.topClassicBestDate === 'string' ? existingPublic.topClassicBestDate : null;
+    const topRushBestRank =
+      typeof existingPublic.topRushBestRank === 'number' && existingPublic.topRushBestRank >= 1
+        ? Math.floor(existingPublic.topRushBestRank)
+        : null;
+    const topRushBestTimeMs =
+      typeof existingPublic.topRushBestTimeMs === 'number' && existingPublic.topRushBestTimeMs >= 1000
+        ? Math.floor(existingPublic.topRushBestTimeMs)
+        : null;
+    const topRushBestDate =
+      typeof existingPublic.topRushBestDate === 'string' ? existingPublic.topRushBestDate : null;
+    const allTimeClassicScore =
+      typeof existingPublic.allTimeClassicScore === 'number' && existingPublic.allTimeClassicScore > 0
+        ? Math.floor(existingPublic.allTimeClassicScore)
+        : null;
+    const allTimeClassicHeight =
+      typeof existingPublic.allTimeClassicHeight === 'number' && existingPublic.allTimeClassicHeight > 0
+        ? Math.floor(existingPublic.allTimeClassicHeight)
+        : null;
+    const allTimeClassicCombo =
+      typeof existingPublic.allTimeClassicCombo === 'number' && existingPublic.allTimeClassicCombo >= 0
+        ? Math.floor(existingPublic.allTimeClassicCombo)
+        : null;
+    const allTimeRushTimeMs =
+      typeof existingPublic.allTimeRushTimeMs === 'number' && existingPublic.allTimeRushTimeMs >= 1000
+        ? Math.floor(existingPublic.allTimeRushTimeMs)
+        : null;
     const rawAccountExp = Number.isFinite(Number(existingPublic.accountExp))
       ? Math.max(0, Math.floor(Number(existingPublic.accountExp)))
       : 0;
@@ -285,7 +339,19 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
       lastPlayedAtMs: decay.deducted > 0 ? Date.now() : lastPlayedAtMs,
       topBestRank,
       top10Count,
+      top10ClassicCount,
+      top10RushCount,
       lastSeasonLabel,
+      topClassicBestRank,
+      topClassicBestScore,
+      topClassicBestDate,
+      topRushBestRank,
+      topRushBestTimeMs,
+      topRushBestDate,
+      allTimeClassicScore,
+      allTimeClassicHeight,
+      allTimeClassicCombo,
+      allTimeRushTimeMs,
     };
   }
 
@@ -736,7 +802,7 @@ export async function changeUsername(
 }
 
 /**
- * Updates a player's Duel Kembar trophy count (+20 win, -10 loss, min 0) safely in Firestore.
+ * Updates a player's Duel Kembar trophy count (+21 win, -11 loss, min 0) safely in Firestore.
  */
 export async function awardDuelTrophies(
   currentProfile: PlayerProfile,

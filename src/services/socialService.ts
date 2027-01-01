@@ -538,7 +538,7 @@ export function subscribeFriendMessages(
             createdAtMs: data.createdAt?.toMillis?.() ?? Date.now(),
           };
         })
-        .reverse();
+        .sort((a, b) => a.createdAtMs - b.createdAtMs);
       cb(msgs);
     },
     () => cb([])
@@ -1101,7 +1101,7 @@ export function subscribeGuildMessages(
             createdAtMs: data.createdAt?.toMillis?.() ?? Date.now(),
           };
         })
-        .reverse();
+        .sort((a, b) => a.createdAtMs - b.createdAtMs);
       cb(list);
     },
     () => cb([])

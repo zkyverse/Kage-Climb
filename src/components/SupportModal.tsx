@@ -108,7 +108,7 @@ const CATEGORY_OPTIONS: Record<Exclude<CategoryId, 'root'>, QuickOption[]> = {
       id: 'alur_trophy',
       label: 'Trofi & Tingkatan Rank',
       answer:
-        'Pada mode Rank Liga, menang menambah +20 trofi dan kalah mengurangi -10 trofi (minimal 0). Untuk Buat Room atau Tantang Teman (Duel Sahabat), tidak ada perubahan trofi — hanya mendapat EXP.\n\nUrutan gelar:\n• Pemula Bayangan (0+)\n• Pendaki Bambu (40+)\n• Ninja Kilat (100+)\n• Master Dahan (180+)\n• Shogun Puncak (320+)\n• Legenda Rembulan (600+)',
+        'Pada mode Rank Liga, menang menambah +21 trofi dan kalah mengurangi -11 trofi (minimal 0). Untuk Buat Room atau Tantang Teman (Duel Sahabat), tidak ada perubahan trofi — hanya mendapat EXP.\n\nUrutan gelar:\n• Pemula Bayangan (0+)\n• Pendaki Bambu (40+)\n• Ninja Kilat (100+)\n• Master Dahan (180+)\n• Shogun Puncak (320+)\n• Legenda Rembulan (600+)',
     },
   ],
 };

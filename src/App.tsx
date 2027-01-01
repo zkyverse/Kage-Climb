@@ -76,6 +76,7 @@ import {
   claimSeasonReward,
   equipNickStyle,
   equipNinjaSkin,
+  executeWeeklySeasonReset,
   subscribeCustomSkins,
   subscribeGlobalEvents,
   subscribeMyCoGmStatus,
@@ -83,6 +84,7 @@ import {
   subscribeMyQrisOrders,
   subscribeMySeasonClaims,
 } from './services/economyService';
+import { getCurrentSeasonKey, isSeasonResetDue } from './game/seasons';
 import {
   DuelRoomData,
   fetchCloudClassicLeaderboard,
@@ -133,6 +135,7 @@ export default function App() {
   const [activeDuelRoom, setActiveDuelRoom] = useState<DuelRoomData | null>(null);
   const [activeWarContext, setActiveWarContext] = useState<ActiveWarDuelContext | null>(null);
   const [eventsConfig, setEventsConfig] = useState<GlobalEventsConfig>(DEFAULT_GLOBAL_EVENTS);
+  const [eventsLoadedFromServer, setEventsLoadedFromServer] = useState(false);
   const [customSkins, setCustomSkins] = useState<NinjaSkinDef[]>([]);
   const [customSkinsLoaded, setCustomSkinsLoaded] = useState(false);
   const [myQrisOrders, setMyQrisOrders] = useState<QrisOrderDoc[]>([]);
@@ -278,7 +281,9 @@ export default function App() {
 
   // Subscribe to GM global events config, custom skins registry & refresh WIB clock every 30s
   useEffect(() => {
-    const unsubEvents = subscribeGlobalEvents(setEventsConfig);
+    const unsubEvents = subscribeGlobalEvents(setEventsConfig, (loaded) => {
+      setEventsLoadedFromServer(loaded);
+    });
     const unsubSkins = subscribeCustomSkins((skins) => {
       registerCustomSkins(skins);
       setCustomSkins(skins);
@@ -291,6 +296,28 @@ export default function App() {
       window.clearInterval(interval);
     };
   }, []);
+
+  // Client-side fallback auto-reset on Friday 15:00 WIB when GM Utama opens the app
+  // (skipped cleanly if server cron already archived this seasonKey)
+  const autoResetAttemptedKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!eventsLoadedFromServer || !profile?.isGameMaster) return;
+    if (!isSeasonResetDue(eventTickNow, eventsConfig.lastResetSeasonKey)) return;
+    const seasonKey = getCurrentSeasonKey(eventTickNow);
+    if (autoResetAttemptedKeyRef.current === seasonKey) return;
+    autoResetAttemptedKeyRef.current = seasonKey;
+    void executeWeeklySeasonReset(eventsConfig, { skipIfAlreadyArchived: true })
+      .then((res) => {
+        if (!res.skipped) {
+          showToast(
+            `Reset otomatis ${res.seasonLabel} selesai! (${res.classicCount} Klasik & ${res.rushCount} Kilat)`
+          );
+        }
+      })
+      .catch(() => {
+        // Silent fallback: GM can still retry manually from Panel GM -> Musim
+      });
+  }, [eventsLoadedFromServer, profile?.isGameMaster, eventTickNow, eventsConfig]);
 
   // Subscribe to per-user ban status, season reward claims, and QRIS orders
   useEffect(() => {
@@ -1044,19 +1071,25 @@ export default function App() {
     });
   }, [profile?.uid, profile?.snowEpoch, profile?.snowflakes, eventsConfig.snowResetEpoch, showToast]);
 
-  const handleClaimTopSeason = useCallback(async () => {
+  const autoClaimingSeasonIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
     if (!profile || mySeasonClaims.length === 0) return;
-    const claim = mySeasonClaims[0];
-    try {
-      const patch = await claimSeasonReward(profile, claim);
-      setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
-      const expPart = claim.exp > 0 ? `, +${claim.exp} EXP` : '';
-      showToast(
-        `Hadiah ${claim.seasonLabel} (#${claim.rank}): +${claim.trophies} Trofi, +${claim.coins} Koin, +${claim.crystals} Crystal${expPart}!`
-      );
-    } catch {
-      showToast('Gagal mengklaim hadiah musim.');
-    }
+    const nextClaim = mySeasonClaims.find((c) => !autoClaimingSeasonIdsRef.current.has(c.id));
+    if (!nextClaim) return;
+    autoClaimingSeasonIdsRef.current.add(nextClaim.id);
+
+    void claimSeasonReward(profile, nextClaim)
+      .then((patch) => {
+        setProfile((prev) => (prev && prev.uid === profile.uid ? { ...prev, ...patch } : prev));
+        const modeText = nextClaim.mode === 'rush' ? 'Kilat Puncak' : 'Bayangan';
+        const expPart = nextClaim.exp > 0 ? `, +${nextClaim.exp} EXP` : '';
+        showToast(
+          `Hadiah ${nextClaim.seasonLabel} (${modeText} #${nextClaim.rank}) otomatis masuk: +${nextClaim.trophies} Trofi, +${nextClaim.coins} Koin, +${nextClaim.crystals} Crystal${expPart}!`
+        );
+      })
+      .catch(() => {
+        // Leave in ref only during this session to prevent tight retry loops
+      });
   }, [profile, mySeasonClaims, showToast]);
 
   const handleClaimGift = useCallback(async () => {
@@ -1143,10 +1176,6 @@ export default function App() {
             hasActiveEvent={hasActiveEvent}
             socialUnreadCount={friendUnreadTotal + guildUnreadCount}
             broadcastBannerText={broadcastBannerText}
-            pendingClaimsCount={mySeasonClaims.length}
-            onClaimTopSeason={() => {
-              void handleClaimTopSeason();
-            }}
             pendingGiftsCount={myIncomingGifts.length}
             onClaimGift={() => {
               void handleClaimGift();
@@ -1369,6 +1398,7 @@ export default function App() {
           )}
           isFriend={Boolean(inspectTarget.uid && friendUids.includes(inspectTarget.uid))}
           bioEnabled={Boolean(eventsConfig.bioEnabled)}
+          botConfig={eventsConfig.botConfig}
           onBioSaved={(bio) => handleProfilePatched({ bio })}
           onOpenAccountSettings={() => {
             setInspectTarget(null);
