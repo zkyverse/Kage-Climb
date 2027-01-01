@@ -1614,8 +1614,14 @@ test('abstract duel matchmaking wait varies and AI skill scales by trophy tier',
   assert.ok(slowRun.sec > fastRun.sec, `expected Pemula (${slowRun.sec.toFixed(2)}s) slower than Legenda (${fastRun.sec.toFixed(2)}s)`);
 });
 
-test('chat timestamps, friend duel invite tags, and GM bot max caps clamp properly', async () => {
-  const { formatChatTime, formatDuelInviteText, parseDuelInviteText } = await import('./guild');
+test('chat timestamps, 5-minute grouping, friend duel invite tags, and GM bot max caps clamp properly', async () => {
+  const {
+    CHAT_TIMESTAMP_MIN_GAP_MS,
+    computeChatTimestampVisibility,
+    formatChatTime,
+    formatDuelInviteText,
+    parseDuelInviteText,
+  } = await import('./guild');
   const baseNow = new Date(2026, 11, 31, 15, 30, 0).getTime();
   const sameDay = new Date(2026, 11, 31, 9, 5, 0).getTime();
   const yesterday = new Date(2026, 11, 30, 21, 12, 0).getTime();
@@ -1624,6 +1630,28 @@ test('chat timestamps, friend duel invite tags, and GM bot max caps clamp proper
   assert.equal(formatChatTime(yesterday, baseNow), 'Kemarin 21:12');
   assert.equal(formatChatTime(older, baseNow), '25/12 08:04');
   assert.equal(formatChatTime(0, baseNow), '');
+
+  assert.equal(CHAT_TIMESTAMP_MIN_GAP_MS, 5 * 60 * 1000);
+  const grouped = computeChatTimestampVisibility([
+    { createdAtMs: 0 }, // invalid -> false
+    { createdAtMs: new Date(2026, 11, 30, 22, 40, 10).getTime() }, // first valid -> true (22:40)
+    { createdAtMs: new Date(2026, 11, 30, 22, 40, 45).getTime() }, // same minute -> false
+    { createdAtMs: new Date(2026, 11, 30, 22, 42, 0).getTime() }, // +1m50s < 5m -> false
+    { createdAtMs: new Date(2026, 11, 30, 22, 44, 59).getTime() }, // +4m49s < 5m -> false
+    { createdAtMs: new Date(2026, 11, 30, 22, 50, 0).getTime() }, // +9m50s >= 5m -> true (22:50)
+    { createdAtMs: new Date(2026, 11, 30, 22, 53, 0).getTime() }, // +3m < 5m -> false
+    { createdAtMs: new Date(2026, 11, 30, 22, 55, 10).getTime() }, // +5m10s >= 5m -> true (22:55)
+    { createdAtMs: new Date(2026, 11, 31, 0, 1, 0).getTime() }, // next day -> true
+  ]);
+  assert.deepEqual(grouped, [false, true, false, false, false, true, false, true, true]);
+  assert.deepEqual(computeChatTimestampVisibility([]), []);
+
+  const { shouldReauthTelegramAccount } = await import('./telegram');
+  assert.equal(shouldReauthTelegramAccount(null, 'tg_111'), true);
+  assert.equal(shouldReauthTelegramAccount('tg_111', 'tg_111'), false);
+  assert.equal(shouldReauthTelegramAccount('tg_111', 'tg_222'), true);
+  assert.equal(shouldReauthTelegramAccount('google_uid_abc', 'tg_222'), false);
+  assert.equal(shouldReauthTelegramAccount('tg_111', null), false);
 
   const invite = formatDuelInviteText('ab12cd');
   assert.equal(invite, '[[DUEL_INVITE:AB12CD]]');

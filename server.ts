@@ -200,6 +200,97 @@ async function handleTelegramAuth(req: Request, res: Response): Promise<void> {
   }
 }
 
+function getTelegramWebAppUrl(): string {
+  const fromEnv = process.env.TELEGRAM_WEBAPP_URL?.trim();
+  if (fromEnv) return fromEnv.replace(/\/+$/, '');
+  const railwayDomain = process.env.RAILWAY_PUBLIC_DOMAIN?.trim();
+  if (railwayDomain) {
+    const withProto = /^https?:\/\//i.test(railwayDomain) ? railwayDomain : `https://${railwayDomain}`;
+    return withProto.replace(/\/+$/, '');
+  }
+  return DEFAULT_TELEGRAM_WEBAPP_URL;
+}
+
+async function callTelegramBotApi(
+  botToken: string,
+  method: string,
+  payload: Record<string, unknown>
+): Promise<{ ok: boolean; description?: string }> {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; description?: string } | null;
+    if (!res.ok || !data?.ok) {
+      return { ok: false, description: data?.description || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, description: err instanceof Error ? err.message : 'network error' };
+  }
+}
+
+async function configureTelegramBotOnStartup(): Promise<void> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? '';
+  if (!botToken) return;
+
+  const autoFlag = process.env.TELEGRAM_AUTO_SETUP?.trim().toLowerCase();
+  const isHostedRuntime =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+    Boolean(process.env.RAILWAY_PUBLIC_DOMAIN);
+  const shouldConfigure = autoFlag === 'true' || (autoFlag !== 'false' && isHostedRuntime);
+  if (!shouldConfigure) return;
+
+  const webAppUrl = getTelegramWebAppUrl();
+  if (!/^https:\/\//i.test(webAppUrl)) {
+    console.warn('[telegram-bot] skipping auto setup: TELEGRAM_WEBAPP_URL must start with https://');
+    return;
+  }
+
+  const webhookUrl = `${webAppUrl}/api/telegram/webhook`;
+  const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? '';
+  const webhookPayload: Record<string, unknown> = {
+    url: webhookUrl,
+    allowed_updates: ['message'],
+  };
+  if (webhookSecret) {
+    webhookPayload.secret_token = webhookSecret;
+  }
+
+  const webhookRes = await callTelegramBotApi(botToken, 'setWebhook', webhookPayload);
+  if (webhookRes.ok) {
+    console.log(`[telegram-bot] webhook registered -> ${webhookUrl}`);
+  } else {
+    console.error(`[telegram-bot] setWebhook failed: ${webhookRes.description}`);
+  }
+
+  const menuRes = await callTelegramBotApi(botToken, 'setChatMenuButton', {
+    menu_button: {
+      type: 'web_app',
+      text: 'Main',
+      web_app: { url: webAppUrl },
+    },
+  });
+  if (menuRes.ok) {
+    console.log('[telegram-bot] chat menu button ("Main") configured');
+  } else {
+    console.error(`[telegram-bot] setChatMenuButton failed: ${menuRes.description}`);
+  }
+
+  const cmdRes = await callTelegramBotApi(botToken, 'setMyCommands', {
+    commands: [
+      { command: 'start', description: 'Mulai bermain Kage Climb' },
+      { command: 'main', description: 'Buka tombol Mainkan Kage Climb' },
+    ],
+  });
+  if (!cmdRes.ok) {
+    console.error(`[telegram-bot] setMyCommands failed: ${cmdRes.description}`);
+  }
+}
+
 async function handleTelegramWebhook(req: Request, res: Response): Promise<void> {
   const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
   if (expectedSecret) {
@@ -207,6 +298,7 @@ async function handleTelegramWebhook(req: Request, res: Response): Promise<void>
     const a = Buffer.from(expectedSecret, 'utf8');
     const b = Buffer.from(gotSecret, 'utf8');
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      console.warn('[api/telegram/webhook] rejected: secret token mismatch');
       res.status(401).json({ ok: false });
       return;
     }
@@ -228,13 +320,13 @@ async function handleTelegramWebhook(req: Request, res: Response): Promise<void>
   const chatId = body?.message?.chat?.id;
   const text = (body?.message?.text ?? '').trim();
 
-  if (typeof chatId !== 'number' || !/^\/start(\s|@|$)/i.test(text)) {
+  if (typeof chatId !== 'number' || !/^\/(start|main|play)(\s|@|$)/i.test(text)) {
     res.status(200).json({ ok: true });
     return;
   }
 
   const firstName = (body?.message?.from?.first_name ?? 'Ninja').replace(/[<>&]/g, '').trim().slice(0, 32) || 'Ninja';
-  const webAppUrl = (process.env.TELEGRAM_WEBAPP_URL?.trim() || DEFAULT_TELEGRAM_WEBAPP_URL).replace(/\/+$/, '');
+  const webAppUrl = getTelegramWebAppUrl();
 
   const welcomeText = [
     `Selamat datang, ${firstName}! 🥷`,
@@ -247,28 +339,23 @@ async function handleTelegramWebhook(req: Request, res: Response): Promise<void>
     'Tekan tombol di bawah untuk langsung mulai bermain!',
   ].join('\n');
 
-  try {
-    await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: welcomeText,
-        parse_mode: 'HTML',
-        reply_markup: {
-          inline_keyboard: [
-            [
-              {
-                text: '🎮 Mainkan Kage Climb',
-                web_app: { url: webAppUrl },
-              },
-            ],
-          ],
-        },
-      }),
-    });
-  } catch (err) {
-    console.error('[api/telegram/webhook] sendMessage failed:', err instanceof Error ? err.message : 'network');
+  const sendRes = await callTelegramBotApi(botToken, 'sendMessage', {
+    chat_id: chatId,
+    text: welcomeText,
+    parse_mode: 'HTML',
+    reply_markup: {
+      inline_keyboard: [
+        [
+          {
+            text: '🎮 Mainkan Kage Climb',
+            web_app: { url: webAppUrl },
+          },
+        ],
+      ],
+    },
+  });
+  if (!sendRes.ok) {
+    console.error(`[api/telegram/webhook] sendMessage failed: ${sendRes.description}`);
   }
 
   res.status(200).json({ ok: true });
@@ -573,6 +660,7 @@ async function startServer(): Promise<void> {
 
   app.listen(PORT, HOST, () => {
     console.log(`Kage Climb server running on http://${HOST}:${PORT}`);
+    void configureTelegramBotOnStartup();
   });
 }
 

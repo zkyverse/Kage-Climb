@@ -508,6 +508,78 @@ export function formatChatTime(timestampMs: number, nowMs = Date.now()): string 
   return `${dd}/${mo} ${timePart}`;
 }
 
+export const CHAT_TIMESTAMP_MIN_GAP_MS = 5 * 60 * 1000;
+
+function getLocalDayKey(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function getLocalMinuteKey(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}-${d.getHours()}-${d.getMinutes()}`;
+}
+
+/**
+ * Returns a boolean array matching `messages` (ordered oldest -> newest) indicating whether
+ * each message should display a timestamp label:
+ * - Always shown on the first valid message.
+ * - Never shown twice in the same calendar day + hour + minute.
+ * - Waits at least `minGapMs` (default 5 minutes) from the last shown timestamp,
+ *   unless the message crosses into a new calendar day.
+ */
+export function computeChatTimestampVisibility(
+  messages: ReadonlyArray<{ createdAtMs: number }>,
+  minGapMs = CHAT_TIMESTAMP_MIN_GAP_MS
+): boolean[] {
+  const safeGap = Math.max(60_000, Number.isFinite(minGapMs) ? minGapMs : CHAT_TIMESTAMP_MIN_GAP_MS);
+  const visibility: boolean[] = new Array(messages.length).fill(false);
+  let lastShownMs: number | null = null;
+  let lastShownDayKey = '';
+  let lastShownMinuteKey = '';
+
+  for (let i = 0; i < messages.length; i++) {
+    const ts = messages[i].createdAtMs;
+    if (!Number.isFinite(ts) || ts <= 0) {
+      visibility[i] = false;
+      continue;
+    }
+    const dayKey = getLocalDayKey(ts);
+    const minuteKey = getLocalMinuteKey(ts);
+
+    if (lastShownMs === null) {
+      visibility[i] = true;
+      lastShownMs = ts;
+      lastShownDayKey = dayKey;
+      lastShownMinuteKey = minuteKey;
+      continue;
+    }
+
+    if (dayKey !== lastShownDayKey) {
+      visibility[i] = true;
+      lastShownMs = ts;
+      lastShownDayKey = dayKey;
+      lastShownMinuteKey = minuteKey;
+      continue;
+    }
+
+    if (minuteKey === lastShownMinuteKey) {
+      visibility[i] = false;
+      continue;
+    }
+
+    if (ts - lastShownMs >= safeGap) {
+      visibility[i] = true;
+      lastShownMs = ts;
+      lastShownDayKey = dayKey;
+      lastShownMinuteKey = minuteKey;
+    }
+  }
+
+  return visibility;
+}
+
+
 export function formatDuelInviteText(roomId: string): string {
   return `[[DUEL_INVITE:${roomId.trim().toUpperCase()}]]`;
 }

@@ -50,7 +50,11 @@ import {
   type Side,
   type TrophyLeaderboardEntry,
 } from './game/types';
-import { isTelegramMiniApp } from './game/telegram';
+import {
+  getExpectedTelegramUid,
+  isTelegramMiniApp,
+  shouldReauthTelegramAccount,
+} from './game/telegram';
 import {
   PlayerProfile,
   addAccountExp,
@@ -186,6 +190,7 @@ export default function App() {
   // Subscribe to Firebase Auth state (guarded so registration writes never race)
   useEffect(() => {
     const unsub = subscribeAuthState((user) => {
+      const expectedTgUid = getExpectedTelegramUid();
       if (!user) {
         setProfile(null);
         if (isTelegramMiniApp() && !tgAutoLoginTriedRef.current && !isExplicitAuthInProgress()) {
@@ -201,6 +206,23 @@ export default function App() {
         return;
       }
       if (isExplicitAuthInProgress()) {
+        return;
+      }
+      // Guard against Telegram WebView reusing a cached Firebase tg_* session after switching Telegram accounts
+      if (shouldReauthTelegramAccount(user.uid, expectedTgUid)) {
+        if (!tgAutoLoginTriedRef.current) {
+          tgAutoLoginTriedRef.current = true;
+          setProfile(null);
+          void loginWithTelegramMiniApp()
+            .then((p) => {
+              setProfile(p);
+            })
+            .catch(() => {
+              // Never leave the previous Telegram account's data visible on mismatch
+              setProfile(null);
+              void logoutAccount().catch(() => undefined);
+            });
+        }
         return;
       }
       void ensureUserProfile(user)
@@ -839,6 +861,7 @@ export default function App() {
 
   // Mobile hardware / browser Back button handler:
   // Closes open modal back to lobby first; pressing Back again in lobby asks "Yakin keluar dari game?"
+  const allowExitRef = useRef(false);
   const backStateRef = useRef({
     inDuel,
     hudPhase: hud.phase,
@@ -875,6 +898,7 @@ export default function App() {
       window.history.pushState({ kageRoot: true }, '');
     }
     const onPopState = () => {
+      if (allowExitRef.current) return;
       const s = backStateRef.current;
       if (s.showExitConfirm) {
         setShowExitConfirm(false);
@@ -1493,8 +1517,15 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="exit-confirm-title"
+          onClick={() => {
+            allowExitRef.current = false;
+            setShowExitConfirm(false);
+          }}
         >
-          <div className="pixel-panel flex w-full max-w-xs flex-col items-center gap-4 p-5 text-center">
+          <div
+            className="pixel-panel relative z-10 flex w-full max-w-xs flex-col items-center gap-4 p-5 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
             <img
               src="/pwa-192x192.png"
               alt="Kage Climb"
@@ -1509,23 +1540,61 @@ export default function App() {
             <div className="flex w-full gap-2">
               <button
                 type="button"
-                onClick={() => setShowExitConfirm(false)}
-                className="pixel-btn font-pixel flex-1 cursor-pointer bg-[#2b8a3e] py-2.5 text-[10px] text-white"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  allowExitRef.current = false;
+                  setShowExitConfirm(false);
+                  if (!inDuel && hud.phase !== 'title') {
+                    engineRef.current?.goToTitle();
+                  }
+                }}
+                className="pixel-btn font-pixel flex-1 cursor-pointer touch-manipulation bg-[#2b8a3e] py-2.5 text-[10px] text-white"
               >
                 BATAL
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
+                  allowExitRef.current = true;
                   setShowExitConfirm(false);
-                  const tg = (window as unknown as { Telegram?: { WebApp?: { close?: () => void } } }).Telegram?.WebApp;
-                  if (tg?.close) {
-                    tg.close();
-                  } else {
-                    window.history.go(-2);
+                  const tg = (
+                    window as unknown as {
+                      Telegram?: {
+                        WebApp?: {
+                          initData?: string;
+                          platform?: string;
+                          close?: () => void;
+                        };
+                      };
+                    }
+                  ).Telegram?.WebApp;
+                  const inRealTelegram = Boolean(
+                    tg &&
+                      typeof tg.close === 'function' &&
+                      ((tg.initData && tg.initData.length > 0) ||
+                        (tg.platform && tg.platform !== 'unknown'))
+                  );
+                  if (inRealTelegram) {
+                    tg?.close?.();
+                    return;
                   }
+                  try {
+                    window.close();
+                  } catch {
+                    // Browser may block closing tabs not opened by script
+                  }
+                  if (window.history.length > 2) {
+                    window.history.go(-2);
+                  } else if (window.history.length > 1) {
+                    window.history.back();
+                  }
+                  window.setTimeout(() => {
+                    allowExitRef.current = false;
+                    setToastMsg('Tekan tombol Home atau tutup tab untuk keluar.');
+                  }, 350);
                 }}
-                className="pixel-btn font-pixel flex-1 cursor-pointer bg-[#d93829] py-2.5 text-[10px] text-white"
+                className="pixel-btn font-pixel flex-1 cursor-pointer touch-manipulation bg-[#d93829] py-2.5 text-[10px] text-white"
               >
                 KELUAR
               </button>

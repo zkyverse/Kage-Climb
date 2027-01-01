@@ -19,6 +19,7 @@ import {
   HelpRequestCurrency,
   checkGuildJoinEligibility,
   compressGuildLogoFile,
+  computeChatTimestampVisibility,
   formatChatTime,
   getGuildLevelInfo,
   isGuildOfficer,
@@ -1270,111 +1271,120 @@ export const GuildTab: React.FC<GuildTabProps> = ({
               </p>
             ) : (
               <div className="flex flex-col">
-                {messages.map((m, idx) => {
-                  const mine = m.senderUid === profile.uid;
-                  const sameAsPrev = isSameSenderAsPrevious(messages, idx);
-                  const tagsMe = !mine && myTagRegex.test(m.text);
-                  const roleBadge =
-                    m.senderRole === 'leader'
-                      ? 'Pemimpin'
-                      : m.senderRole === 'co_leader'
-                        ? 'Wakil'
-                        : null;
-                  return (
-                    <div
-                      key={m.id}
-                      className={`flex flex-col ${mine ? 'items-end' : 'items-start'} ${
-                        idx === 0 ? '' : sameAsPrev ? 'mt-0.5' : 'mt-2.5'
-                      }`}
-                    >
-                      {!sameAsPrev && (() => {
-                        const liveMember = members.find((mem) => mem.uid === m.senderUid);
-                        const crestTrophies = liveMember
-                          ? liveMember.trophies
-                          : mine
-                            ? profile.trophies
-                            : m.senderTrophies ?? 0;
-                        const crestGM = liveMember
-                          ? liveMember.isGameMaster
-                          : mine
-                            ? profile.isGameMaster
-                            : Boolean(m.senderIsGameMaster);
-                        const crestSpecial = liveMember
-                          ? liveMember.specialTitle ?? null
-                          : mine
-                            ? profile.specialTitle ?? null
-                            : m.senderSpecialTitle ?? null;
-                        const nickStyleId = liveMember
-                          ? liveMember.nickStyle ?? null
-                          : mine
-                            ? profile.equippedNickStyle ?? null
-                            : m.senderNickStyle ?? null;
-                        return (
+                {(() => {
+                  const showTimestampFlags = computeChatTimestampVisibility(messages);
+                  return messages.map((m, idx) => {
+                    const mine = m.senderUid === profile.uid;
+                    const showTime = showTimestampFlags[idx];
+                    const sameAsPrev = !showTime && isSameSenderAsPrevious(messages, idx);
+                    const tagsMe = !mine && myTagRegex.test(m.text);
+                    const roleBadge =
+                      m.senderRole === 'leader'
+                        ? 'Pemimpin'
+                        : m.senderRole === 'co_leader'
+                          ? 'Wakil'
+                          : null;
+                    return (
+                      <React.Fragment key={m.id}>
+                        {showTime && (
                           <div
-                            className={`mb-1 flex flex-wrap items-center gap-1 ${
-                              mine ? 'justify-end' : 'justify-start'
-                            }`}
+                            className={`flex justify-center ${idx === 0 ? 'mb-1.5' : 'my-2.5'}`}
                           >
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#cbb9d9]">
-                              {mine ? (
-                                <StyledNickname
-                                  name={profile.username}
-                                  nickStyleId={nickStyleId}
-                                  isGameMaster={crestGM}
-                                  className="font-semibold"
-                                  wingClassName="h-3 w-3"
-                                />
-                              ) : (
-                                <StyledNickname
-                                  name={m.senderName}
-                                  nickStyleId={nickStyleId}
-                                  isGameMaster={crestGM}
-                                  className="font-semibold"
-                                  wingClassName="h-3 w-3"
-                                />
-                              )}
-                              {roleBadge && (
-                                <span
-                                  className={`ml-1 font-bold ${
-                                    m.senderRole === 'leader' ? 'text-[#ffd43b]' : 'text-[#74c0fc]'
-                                  }`}
-                                >
-                                  ({roleBadge})
-                                </span>
-                              )}
-                            </span>
-                            <span className="inline-flex origin-left scale-[0.78]">
-                              <TitleCrestBadge
-                                trophies={crestTrophies}
-                                isGameMaster={crestGM}
-                                specialTitle={crestSpecial}
-                                compact
-                                showTrophies={false}
-                                lite
-                              />
+                            <span className="border border-[#3b242e] bg-[#1e1530] px-2 py-0.5 text-[9px] font-semibold text-[#b8a5cc] tabular-nums">
+                              {formatChatTime(m.createdAtMs)}
                             </span>
                           </div>
-                        );
-                      })()}
-                      <div
-                        className={`max-w-[85%] break-words px-2.5 py-1.5 text-xs ${
-                          mine
-                            ? 'border border-[#d4a359] bg-[#4a2634] text-[#fff9e6]'
-                            : tagsMe
-                              ? 'border border-[#ffd43b] border-l-4 bg-[#382914] text-[#fff9e6]'
-                              : 'border border-[#3f3159] bg-[#241a38] text-[#f1e9fa]'
-                        }`}
-                      >
-                        {renderMessageWithTags(m.text)}
-                      </div>
-                      {m.createdAtMs > 0 && (
-                        <span className="mt-0.5 text-[9px] font-medium text-[#9c8ab0] tabular-nums">
-                          {formatChatTime(m.createdAtMs)}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
+                        )}
+                        <div
+                          className={`flex flex-col ${mine ? 'items-end' : 'items-start'} ${
+                            idx === 0 || showTime ? '' : sameAsPrev ? 'mt-0.5' : 'mt-2.5'
+                          }`}
+                        >
+                          {!sameAsPrev && (() => {
+                            const liveMember = members.find((mem) => mem.uid === m.senderUid);
+                            const crestTrophies = liveMember
+                              ? liveMember.trophies
+                              : mine
+                                ? profile.trophies
+                                : m.senderTrophies ?? 0;
+                            const crestGM = liveMember
+                              ? liveMember.isGameMaster
+                              : mine
+                                ? profile.isGameMaster
+                                : Boolean(m.senderIsGameMaster);
+                            const crestSpecial = liveMember
+                              ? liveMember.specialTitle ?? null
+                              : mine
+                                ? profile.specialTitle ?? null
+                                : m.senderSpecialTitle ?? null;
+                            const nickStyleId = liveMember
+                              ? liveMember.nickStyle ?? null
+                              : mine
+                                ? profile.equippedNickStyle ?? null
+                                : m.senderNickStyle ?? null;
+                            return (
+                              <div
+                                className={`mb-1 flex flex-wrap items-center gap-1 ${
+                                  mine ? 'justify-end' : 'justify-start'
+                                }`}
+                              >
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#cbb9d9]">
+                                  {mine ? (
+                                    <StyledNickname
+                                      name={profile.username}
+                                      nickStyleId={nickStyleId}
+                                      isGameMaster={crestGM}
+                                      className="font-semibold"
+                                      wingClassName="h-3 w-3"
+                                    />
+                                  ) : (
+                                    <StyledNickname
+                                      name={m.senderName}
+                                      nickStyleId={nickStyleId}
+                                      isGameMaster={crestGM}
+                                      className="font-semibold"
+                                      wingClassName="h-3 w-3"
+                                    />
+                                  )}
+                                  {roleBadge && (
+                                    <span
+                                      className={`ml-1 font-bold ${
+                                        m.senderRole === 'leader' ? 'text-[#ffd43b]' : 'text-[#74c0fc]'
+                                      }`}
+                                    >
+                                      ({roleBadge})
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="inline-flex origin-left scale-[0.78]">
+                                  <TitleCrestBadge
+                                    trophies={crestTrophies}
+                                    isGameMaster={crestGM}
+                                    specialTitle={crestSpecial}
+                                    compact
+                                    showTrophies={false}
+                                    lite
+                                  />
+                                </span>
+                              </div>
+                            );
+                          })()}
+                          <div
+                            className={`max-w-[85%] break-words px-2.5 py-1.5 text-xs ${
+                              mine
+                                ? 'border border-[#d4a359] bg-[#4a2634] text-[#fff9e6]'
+                                : tagsMe
+                                  ? 'border border-[#ffd43b] border-l-4 bg-[#382914] text-[#fff9e6]'
+                                  : 'border border-[#3f3159] bg-[#241a38] text-[#f1e9fa]'
+                            }`}
+                          >
+                            {renderMessageWithTags(m.text)}
+                          </div>
+                        </div>
+                      </React.Fragment>
+                    );
+                  });
+                })()}
               </div>
             )}
             <div ref={chatEndRef} />

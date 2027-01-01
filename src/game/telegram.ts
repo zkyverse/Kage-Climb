@@ -78,3 +78,32 @@ export function getTelegramUserNameHint(): string | null {
   const cleaned = raw.trim();
   return cleaned ? cleaned.slice(0, 20) : null;
 }
+
+/**
+ * Returns the expected Firebase UID (`tg_<id>`) for the active Telegram Mini App user.
+ * This is only a client-side mismatch hint to detect account switching inside a shared WebView;
+ * actual authentication always verifies signed initData server-side via HMAC-SHA256.
+ */
+export function getExpectedTelegramUid(): string | null {
+  const wa = getTelegramWebApp();
+  if (!wa || !isTelegramMiniApp()) return null;
+  const id = wa.initDataUnsafe?.user?.id;
+  if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return null;
+  return `tg_${id}`;
+}
+
+/**
+ * Returns true when the cached Firebase Auth session belongs to a different Telegram account
+ * than the one currently open in the Telegram Mini App WebView.
+ * Manual non-Telegram logins (email/password or Google) are left intact so users can sign in manually.
+ */
+export function shouldReauthTelegramAccount(
+  currentUid: string | null | undefined,
+  expectedTgUid: string | null | undefined
+): boolean {
+  if (!expectedTgUid || !expectedTgUid.startsWith('tg_')) return false;
+  if (!currentUid) return true;
+  if (currentUid.startsWith('tg_') && currentUid !== expectedTgUid) return true;
+  return false;
+}
+

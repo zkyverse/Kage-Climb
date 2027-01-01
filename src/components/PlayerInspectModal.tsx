@@ -272,6 +272,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                     isGameMaster={data.isGameMaster}
                     specialTitle={data.specialTitle}
                     compact
+                    showTrophies={!data.isGameMaster}
                   />
                   {skin && (
                     <div className="text-[10px] text-[#e5dbff]">
@@ -408,80 +409,136 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                 </div>
               </div>
 
-              {/* Quick Stats Grid */}
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-lg border border-[#ffd43b]/20 bg-[#221238]/80 p-2.5">
-                  <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
-                    <Trophy className="h-3.5 w-3.5 text-[#ffd43b]" />
-                    <span>Trofi Duel</span>
-                  </div>
-                  <div className="mt-1 font-pixel text-[12px] text-[#ffd43b]">
-                    {data.trophies}
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-[#63e6be]/20 bg-[#221238]/80 p-2.5">
-                  <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
-                    <Shield className="h-3.5 w-3.5 text-[#63e6be]" />
-                    <span>Guild</span>
-                  </div>
-                  <div className="mt-1 truncate text-xs font-bold text-[#96f2d7]">
-                    {data.guildName || 'Belum Bergabung'}
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-[#ff8787]/20 bg-[#221238]/80 p-2.5">
-                  <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
-                    <Swords className="h-3.5 w-3.5 text-[#ff8787]" />
-                    <span>Rekor Klasik</span>
-                  </div>
-                  <div className="mt-1 font-pixel text-[11px] text-[#ffe3e3]">
-                    {data.classicBestScore !== null ? data.classicBestScore : '—'}
-                  </div>
-                  {data.classicBestHeight !== null && (
-                    <div className="text-[9px] text-[#cbb6e2]">
-                      {data.classicBestHeight}m · Kombo {data.classicBestCombo ?? 0}
+              {data.isGameMaster ? (
+                <>
+                  {/* Guild Info Only for GM */}
+                  <div className="rounded-lg border border-[#63e6be]/30 bg-[#221238]/85 p-3">
+                    <div className="flex items-center gap-1.5 text-[10px] text-[#cbb6e2]">
+                      <Shield className="h-3.5 w-3.5 text-[#63e6be]" />
+                      <span>Guild</span>
                     </div>
-                  )}
-                </div>
-
-                <div className="rounded-lg border border-[#74c0fc]/20 bg-[#221238]/80 p-2.5">
-                  <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
-                    <Timer className="h-3.5 w-3.5 text-[#74c0fc]" />
-                    <span>Kilat Puncak</span>
+                    <div className="mt-1 truncate text-xs font-bold text-[#96f2d7]">
+                      {data.guildName || 'Belum Bergabung'}
+                    </div>
                   </div>
-                  <div className="mt-1 font-pixel text-[11px] text-[#d0ebff]">
-                    {data.rushBestTimeMs !== null ? formatRaceTime(data.rushBestTimeMs) : '—'}
-                  </div>
-                </div>
-              </div>
 
-              {/* Season Top 10 History */}
-              <div className="rounded-xl border border-[#b197fc]/35 bg-gradient-to-r from-[#2c154a] to-[#1f1035] p-3">
-                <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#d0bfff]">
-                  <Award className="h-3.5 w-3.5 text-[#ffd43b]" />
-                  <span>Riwayat Top 10 Musiman</span>
-                </div>
-                {data.topBestRank !== null && data.top10Count > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="rounded-md border border-[#ffd43b]/50 bg-[#ffd43b]/15 px-2 py-1 font-pixel text-[10px] text-[#ffd43b]">
-                      Terbaik #{data.topBestRank}
-                    </span>
-                    <span className="rounded-md border border-[#b197fc]/40 bg-[#b197fc]/15 px-2 py-1 font-semibold text-[#e5dbff]">
-                      {data.top10Count}× Masuk Top 10
-                    </span>
-                    {data.lastSeasonLabel && (
-                      <span className="text-[10px] text-[#c5b3e6]">
-                        Terakhir: {data.lastSeasonLabel}
-                      </span>
+                  {/* GM Social Media Links */}
+                  <div className="rounded-xl border border-[#ffd43b]/35 bg-gradient-to-br from-[#2b1742] to-[#190e2b] p-3 space-y-2">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#ffe066]">
+                      <Award className="h-3.5 w-3.5 text-[#ffd43b]" />
+                      <span>Media Sosial GM</span>
+                    </div>
+                    <div className="space-y-1.5 text-xs">
+                      <a
+                        href="https://www.instagram.com/pandurizkyprasistyo"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-pink-400/25 bg-[#1a0f2e] px-2.5 py-2 transition hover:border-pink-400/60"
+                      >
+                        <span className="font-semibold text-pink-200">Instagram</span>
+                        <span className="truncate font-bold text-[#fff3bf]">
+                          @pandurizkyprasistyo
+                        </span>
+                      </a>
+                      <a
+                        href="https://www.tiktok.com/@justmyside"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-cyan-400/25 bg-[#1a0f2e] px-2.5 py-2 transition hover:border-cyan-400/60"
+                      >
+                        <span className="font-semibold text-cyan-200">TikTok</span>
+                        <span className="truncate font-bold text-[#fff3bf]">@justmyside</span>
+                      </a>
+                      <a
+                        href="https://t.me/zkydev"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-sky-400/25 bg-[#1a0f2e] px-2.5 py-2 transition hover:border-sky-400/60"
+                      >
+                        <span className="font-semibold text-sky-200">Telegram</span>
+                        <span className="truncate font-bold text-[#fff3bf]">@zkydev</span>
+                      </a>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Quick Stats Grid */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-[#ffd43b]/20 bg-[#221238]/80 p-2.5">
+                      <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
+                        <Trophy className="h-3.5 w-3.5 text-[#ffd43b]" />
+                        <span>Trofi Duel</span>
+                      </div>
+                      <div className="mt-1 font-pixel text-[12px] text-[#ffd43b]">
+                        {data.trophies}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-[#63e6be]/20 bg-[#221238]/80 p-2.5">
+                      <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
+                        <Shield className="h-3.5 w-3.5 text-[#63e6be]" />
+                        <span>Guild</span>
+                      </div>
+                      <div className="mt-1 truncate text-xs font-bold text-[#96f2d7]">
+                        {data.guildName || 'Belum Bergabung'}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-[#ff8787]/20 bg-[#221238]/80 p-2.5">
+                      <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
+                        <Swords className="h-3.5 w-3.5 text-[#ff8787]" />
+                        <span>Rekor Klasik</span>
+                      </div>
+                      <div className="mt-1 font-pixel text-[11px] text-[#ffe3e3]">
+                        {data.classicBestScore !== null ? data.classicBestScore : '—'}
+                      </div>
+                      {data.classicBestHeight !== null && (
+                        <div className="text-[9px] text-[#cbb6e2]">
+                          {data.classicBestHeight}m · Kombo {data.classicBestCombo ?? 0}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="rounded-lg border border-[#74c0fc]/20 bg-[#221238]/80 p-2.5">
+                      <div className="flex items-center gap-1 text-[10px] text-[#cbb6e2]">
+                        <Timer className="h-3.5 w-3.5 text-[#74c0fc]" />
+                        <span>Kilat Puncak</span>
+                      </div>
+                      <div className="mt-1 font-pixel text-[11px] text-[#d0ebff]">
+                        {data.rushBestTimeMs !== null ? formatRaceTime(data.rushBestTimeMs) : '—'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Season Top 10 History */}
+                  <div className="rounded-xl border border-[#b197fc]/35 bg-gradient-to-r from-[#2c154a] to-[#1f1035] p-3">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#d0bfff]">
+                      <Award className="h-3.5 w-3.5 text-[#ffd43b]" />
+                      <span>Riwayat Top 10 Musiman</span>
+                    </div>
+                    {data.topBestRank !== null && data.top10Count > 0 ? (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="rounded-md border border-[#ffd43b]/50 bg-[#ffd43b]/15 px-2 py-1 font-pixel text-[10px] text-[#ffd43b]">
+                          Terbaik #{data.topBestRank}
+                        </span>
+                        <span className="rounded-md border border-[#b197fc]/40 bg-[#b197fc]/15 px-2 py-1 font-semibold text-[#e5dbff]">
+                          {data.top10Count}× Masuk Top 10
+                        </span>
+                        {data.lastSeasonLabel && (
+                          <span className="text-[10px] text-[#c5b3e6]">
+                            Terakhir: {data.lastSeasonLabel}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#b8a5cc]">
+                        Belum pernah meraih peringkat Top 10 musiman.
+                      </p>
                     )}
                   </div>
-                ) : (
-                  <p className="text-[11px] text-[#b8a5cc]">
-                    Belum pernah meraih peringkat Top 10 musiman.
-                  </p>
-                )}
-              </div>
+                </>
+              )}
 
               {isSelf && onOpenAccountSettings && (
                 <button

@@ -1460,9 +1460,13 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                               : 'Pemain Bot DIMATIKAN (semua bot hilang dari papan skor).'
                           );
                         } catch (e) {
+                          const rawMsg = e instanceof Error ? e.message : 'Gagal menyimpan pengaturan bot.';
+                          const isPerm = /permission/i.test(rawMsg);
                           flash(
                             'err',
-                            e instanceof Error ? e.message : 'Gagal menyimpan pengaturan bot.'
+                            isPerm
+                              ? 'Izin ditolak: pastikan login akun GM Utama dan isi terbaru firestore.rules sudah di-Publish di Firebase Console.'
+                              : rawMsg
                           );
                         } finally {
                           setBusy(false);
