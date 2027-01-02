@@ -1,0 +1,507 @@
+@import "tailwindcss";
+
+:root {
+  --font-pixel: "Press Start 2P", monospace;
+  --font-ui: "Chakra Petch", sans-serif;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #161124;
+  color: #f8efd4;
+  font-family: var(--font-ui);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.font-pixel {
+  font-family: var(--font-pixel);
+}
+
+.font-ui {
+  font-family: var(--font-ui);
+}
+
+.pixel-canvas {
+  image-rendering: -moz-crisp-edges;
+  image-rendering: -webkit-crisp-edges;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.pixel-panel {
+  background-color: rgba(24, 17, 36, 0.94);
+  border: 3px solid #d4a359;
+  box-shadow:
+    inset 0 0 0 2px #3b242e,
+    0 6px 0 0 rgba(10, 6, 18, 0.85);
+}
+
+.pixel-btn {
+  border: 3px solid #f8efd4;
+  box-shadow:
+    inset 0 -3px 0 0 rgba(0, 0, 0, 0.28),
+    0 4px 0 0 #0d0814;
+  transition: transform 90ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, filter 120ms ease;
+}
+
+.pixel-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.pixel-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.25),
+    0 1px 0 0 #0d0814;
+}
+
+.pixel-btn:focus-visible {
+  outline: 3px solid #fbbf24;
+  outline-offset: 2px;
+}
+
+.text-stroke-dark {
+  text-shadow:
+    0 3px 0 #120b1c,
+    2px 2px 0 #120b1c;
+}
+
+.text-stroke-sm {
+  text-shadow:
+    0 2px 0 #120b1c,
+    1px 1px 0 #120b1c;
+}
+
+.scanline-overlay {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.08) 2px,
+    rgba(0, 0, 0, 0.08) 4px
+  );
+}
+
+@keyframes levelShimmerSweep {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  100% {
+    transform: translateX(260%) skewX(-22deg);
+  }
+}
+
+.level-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 249, 219, 0.32) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes levelGrandPulse {
+  0%, 100% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 6px rgba(255, 212, 59, 0.65));
+  }
+  50% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 11px rgba(247, 131, 172, 0.85));
+  }
+}
+
+.level-grand-pulse {
+  animation: levelGrandPulse 2.8s ease-in-out infinite;
+}
+
+@keyframes levelTwinkle {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+.level-sparkle {
+  animation: levelTwinkle 2.1s ease-in-out infinite;
+}
+
+.level-sparkle-delay {
+  animation: levelTwinkle 2.1s ease-in-out 1.05s infinite;
+}
+
+@keyframes levelBronzeGleam {
+  0%, 100% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 2px rgba(212, 163, 115, 0.25));
+  }
+  50% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 5px rgba(230, 190, 138, 0.55));
+  }
+}
+
+.level-bronze-gleam {
+  animation: levelBronzeGleam 3.6s ease-in-out infinite;
+}
+
+.level-jade-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(150, 242, 215, 0.22) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 4.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.level-sapphire-flow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(165, 216, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 4.1s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes levelAmethystPulse {
+  0%, 100% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 3.5px rgba(151, 117, 250, 0.42));
+  }
+  50% {
+    filter: drop-shadow(0 1px 0 rgba(10, 6, 18, 0.92)) drop-shadow(0 0 7px rgba(116, 192, 252, 0.65));
+  }
+}
+
+.level-amethyst-pulse {
+  animation: levelAmethystPulse 3.2s ease-in-out infinite;
+}
+
+.level-amethyst-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 44%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(229, 219, 255, 0.3) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 3.7s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes bannerMarquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.banner-marquee-track {
+  display: inline-flex;
+  width: max-content;
+  white-space: nowrap;
+  animation: bannerMarquee var(--marquee-duration, 14s) linear infinite;
+}
+
+.banner-marquee-wrap:hover .banner-marquee-track,
+.banner-marquee-wrap:active .banner-marquee-track {
+  animation-play-state: paused;
+}
+
+/* --- Subtle Trophy Rank Title Auras (distinct from Special/GM Crests) --- */
+@keyframes legendPurpleFlame {
+  0%, 100% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 6px rgba(168, 85, 247, 0.65));
+  }
+  50% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 12px rgba(192, 132, 252, 0.92)) drop-shadow(0 -3px 6px rgba(147, 51, 234, 0.65));
+  }
+}
+
+@keyframes flameWispRise {
+  0% {
+    opacity: 0;
+    transform: translateY(2px) scale(0.7);
+  }
+  35% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-9px) scale(0.45);
+  }
+}
+
+@keyframes shogunEmberPulse {
+  0%, 100% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 5px rgba(245, 159, 0, 0.45));
+  }
+  50% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 10px rgba(255, 146, 43, 0.78));
+  }
+}
+
+@keyframes masterCrimsonPulse {
+  0%, 100% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 4px rgba(224, 49, 49, 0.35));
+  }
+  50% {
+    filter: drop-shadow(0 3px 0 rgba(13, 8, 22, 0.94)) drop-shadow(0 0 8px rgba(255, 107, 107, 0.65));
+  }
+}
+
+.title-aura-legend {
+  animation: legendPurpleFlame 2.2s ease-in-out infinite;
+}
+
+.title-aura-shogun {
+  animation: shogunEmberPulse 2.8s ease-in-out infinite;
+}
+
+.title-aura-master {
+  animation: masterCrimsonPulse 3.2s ease-in-out infinite;
+}
+
+.title-flame-wisp {
+  animation: flameWispRise 1.5s ease-out infinite;
+}
+
+.title-flame-wisp-d1 {
+  animation: flameWispRise 1.7s ease-out 0.45s infinite;
+}
+
+.title-flame-wisp-d2 {
+  animation: flameWispRise 1.4s ease-out 0.9s infinite;
+}
+
+.title-sweep-kilat::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 36%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(165, 243, 252, 0.24) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 4.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.title-sweep-jade::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 32%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(158, 240, 179, 0.18) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 5.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.title-sweep-shogun::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 224, 102, 0.24) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: levelShimmerSweep 4.0s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.title-sweep-legend::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    rgba(192, 132, 252, 0) 0%,
+    rgba(233, 213, 255, 0.3) 50%,
+    rgba(192, 132, 252, 0) 100%
+  );
+  animation: levelShimmerSweep 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* --- Lightweight GPU-only Profile Wallpaper Effects (Legendary & GM Luxury) --- */
+@keyframes wpCornerPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes wpSparkleTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.7) rotate(45deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(45deg);
+  }
+}
+
+@keyframes wpShimmerGlide {
+  0% {
+    transform: translateX(-135%) skewX(-24deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  52% {
+    transform: translateX(260%) skewX(-24deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(260%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes wpParticleDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(2px, -3.5px, 0);
+  }
+}
+
+@keyframes wpParticleDriftAlt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-2px, 3px, 0);
+  }
+}
+
+@keyframes wpCrownHalo {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+}
+
+.wp-corner-pulse {
+  animation: wpCornerPulse 3.2s ease-in-out infinite;
+}
+
+.wp-sparkle-a {
+  animation: wpSparkleTwinkle 2.4s ease-in-out infinite;
+}
+
+.wp-sparkle-b {
+  animation: wpSparkleTwinkle 2.9s ease-in-out 1.1s infinite;
+}
+
+.wp-shimmer-glide {
+  animation: wpShimmerGlide 5.8s ease-in-out infinite;
+}
+
+.wp-shimmer-glide-gm {
+  animation: wpShimmerGlide 4.2s ease-in-out infinite;
+}
+
+.wp-particle-drift {
+  animation: wpParticleDrift 5.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.wp-particle-drift-alt {
+  animation: wpParticleDriftAlt 6.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.wp-crown-halo {
+  animation: wpCrownHalo 3.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pixel-btn {
+    transition: none;
+  }
+  .level-shimmer::after,
+  .level-grand-pulse,
+  .level-sparkle,
+  .level-sparkle-delay,
+  .level-bronze-gleam,
+  .level-jade-sweep::after,
+  .level-sapphire-flow::after,
+  .level-amethyst-pulse,
+  .level-amethyst-sweep::after,
+  .title-aura-legend,
+  .title-aura-shogun,
+  .title-aura-master,
+  .title-flame-wisp,
+  .title-flame-wisp-d1,
+  .title-flame-wisp-d2,
+  .title-sweep-kilat::after,
+  .title-sweep-jade::after,
+  .title-sweep-shogun::after,
+  .title-sweep-legend::after,
+  .banner-marquee-track,
+  .wp-corner-pulse,
+  .wp-sparkle-a,
+  .wp-sparkle-b,
+  .wp-shimmer-glide,
+  .wp-shimmer-glide-gm,
+  .wp-particle-drift,
+  .wp-particle-drift-alt,
+  .wp-crown-halo {
+    animation: none;
+  }
+}
