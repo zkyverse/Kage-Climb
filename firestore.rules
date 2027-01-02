@@ -191,7 +191,8 @@ service cloud.firestore {
       allow update: if isValidId(userId) && (
         (
           isGM() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'ownedWallpapers', 'equippedWallpaper', 'trophies', 'accountExp', 'accountLevel', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['bio', 'specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'ownedWallpapers', 'equippedWallpaper', 'trophies', 'accountExp', 'accountLevel', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'updatedAt']) &&
+          (!('bio' in incoming().diff(existing()).affectedKeys()) || incoming().bio == null || (incoming().bio is string && incoming().bio.size() <= 160)) &&
           (!('specialTitle' in incoming().diff(existing()).affectedKeys()) || incoming().specialTitle == null || incoming().specialTitle in ['vip', 'chairman', 'executive']) &&
           (!('ownedEmotes' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedEmotes is list && incoming().ownedEmotes.size() <= 20)) &&
           (!('ownedSkins' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedSkins is list && incoming().ownedSkins.size() <= 80)) &&
