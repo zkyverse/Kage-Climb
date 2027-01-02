@@ -31,6 +31,7 @@ interface TitleOverlayProps {
   onOpenOwnProfile?: () => void;
   onOpenSocial: () => void;
   onOpenShop: () => void;
+  onOpenInventory?: () => void;
   onOpenEvent: () => void;
   onOpenTitleTiers: () => void;
 }
@@ -125,6 +126,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onOpenOwnProfile,
   onOpenSocial,
   onOpenShop,
+  onOpenInventory,
   onOpenEvent,
   onOpenTitleTiers,
 }) => {
@@ -396,22 +398,41 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
         )}
 
-        {/* Small SHOP button right below the Title / High Score */}
-        <button
-          type="button"
-          aria-label="Buka toko skin"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onOpenShop();
-          }}
-          className="pointer-events-auto pixel-btn font-pixel mt-1 flex cursor-pointer items-center gap-1.5 bg-[#2a1d42]/95 px-3 py-1.5 text-[9px] text-[#ffe066] whitespace-nowrap shrink-0"
-        >
-          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="#ffd43b" strokeWidth="2.1" aria-hidden="true">
-            <path d="M5 8h14l-1.2 12H6.2L5 8Z" />
-            <path d="M9 8V6a3 3 0 0 1 6 0v2" />
-          </svg>
-          <span>SHOP</span>
-        </button>
+        {/* Small SHOP & INVENTORI buttons right below the Title / High Score */}
+        <div className="pointer-events-auto mt-1 flex items-center justify-center gap-2">
+          <button
+            type="button"
+            aria-label="Buka toko skin"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenShop();
+            }}
+            className="pixel-btn font-pixel flex cursor-pointer items-center gap-1.5 bg-[#2a1d42]/95 px-3 py-1.5 text-[9px] text-[#ffe066] whitespace-nowrap shrink-0"
+          >
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="#ffd43b" strokeWidth="2.1" aria-hidden="true">
+              <path d="M5 8h14l-1.2 12H6.2L5 8Z" />
+              <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+            </svg>
+            <span>SHOP</span>
+          </button>
+          {onOpenInventory && (
+            <button
+              type="button"
+              aria-label="Buka katalog inventori"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenInventory();
+              }}
+              className="pixel-btn font-pixel flex cursor-pointer items-center gap-1.5 bg-[#1b302b]/95 px-3 py-1.5 text-[9px] text-[#96f2d7] whitespace-nowrap shrink-0"
+            >
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="#63e6be" strokeWidth="2.1" aria-hidden="true">
+                <rect x="4" y="7" width="16" height="13" />
+                <path d="M9 7V5a3 3 0 0 1 6 0v2M4 12h16" strokeLinecap="square" />
+              </svg>
+              <span>INVENT</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Bottom mode selector, primary CTA & credit */}

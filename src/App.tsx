@@ -7,6 +7,7 @@ import { EventModal } from './components/EventModal';
 import { GameOverModal, PauseModal } from './components/GameModals';
 import { GmPanelModal } from './components/GmPanelModal';
 import { HudOverlay } from './components/HudOverlay';
+import { InventoryModal } from './components/InventoryModal';
 import { LeaderboardModal, LeaderboardTab } from './components/LeaderboardModal';
 import { PlayerInspectModal } from './components/PlayerInspectModal';
 import { ShopModal } from './components/ShopModal';
@@ -133,6 +134,7 @@ export default function App() {
   const [activeFriendDuelUid, setActiveFriendDuelUid] = useState<string | null>(null);
   const [socialFromDuelLobby, setSocialFromDuelLobby] = useState(false);
   const [showShopModal, setShowShopModal] = useState(false);
+  const [showInventoryModal, setShowInventoryModal] = useState(false);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showGmPanel, setShowGmPanel] = useState(false);
   const [isCoGm, setIsCoGm] = useState(false);
@@ -911,6 +913,7 @@ export default function App() {
       !showDuelLobby &&
       !showSocialModal &&
       !showShopModal &&
+      !showInventoryModal &&
       !showEventModal &&
       !showGmPanel &&
       !showTitleTiersModal &&
@@ -927,6 +930,7 @@ export default function App() {
         else if (showAuthModal) setShowAuthModal(false);
         else if (showGmPanel) setShowGmPanel(false);
         else if (showTitleTiersModal) setShowTitleTiersModal(false);
+        else if (showInventoryModal) setShowInventoryModal(false);
         else if (showShopModal) setShowShopModal(false);
         else if (showEventModal) setShowEventModal(false);
         else if (showSocialModal) {
@@ -944,6 +948,7 @@ export default function App() {
     showDuelLobby,
     showSocialModal,
     showShopModal,
+    showInventoryModal,
     showEventModal,
     showGmPanel,
     showTitleTiersModal,
@@ -963,6 +968,7 @@ export default function App() {
     showGmPanel,
     showTitleTiersModal,
     showShopModal,
+    showInventoryModal,
     showEventModal,
     showSocialModal,
     showLeaderboard,
@@ -978,6 +984,7 @@ export default function App() {
     showGmPanel,
     showTitleTiersModal,
     showShopModal,
+    showInventoryModal,
     showEventModal,
     showSocialModal,
     showLeaderboard,
@@ -1007,6 +1014,8 @@ export default function App() {
         setShowGmPanel(false);
       } else if (s.showTitleTiersModal) {
         setShowTitleTiersModal(false);
+      } else if (s.showInventoryModal) {
+        setShowInventoryModal(false);
       } else if (s.showShopModal) {
         setShowShopModal(false);
       } else if (s.showEventModal) {
@@ -1286,6 +1295,7 @@ export default function App() {
               setShowSocialModal(true);
             }}
             onOpenShop={() => setShowShopModal(true)}
+            onOpenInventory={() => setShowInventoryModal(true)}
             onOpenEvent={() => setShowEventModal(true)}
             onOpenTitleTiers={() => setShowTitleTiersModal(true)}
           />
@@ -1447,6 +1457,27 @@ export default function App() {
             setShowAuthModal(true);
           }}
           onClose={() => setShowShopModal(false)}
+        />
+      )}
+
+      {/* Katalog Inventori Modal (all owned items including archived/event skins like Santa Rusa) */}
+      {!inDuel && showInventoryModal && (
+        <InventoryModal
+          profile={profile}
+          isCoGm={isCoGm}
+          skinPricing={eventsConfig.skinPricing}
+          snowActive={snowActive}
+          seasonalActive={effectiveSeasonal.active && effectiveSeasonal.theme !== 'snow'}
+          onProfilePatched={handleProfilePatched}
+          onPreviewEmote={(emoteId) => {
+            setShowInventoryModal(false);
+            handleTriggerLobbyEmote(emoteId);
+          }}
+          onToast={showToast}
+          onRequireLogin={() => {
+            setShowAuthModal(true);
+          }}
+          onClose={() => setShowInventoryModal(false)}
         />
       )}
 

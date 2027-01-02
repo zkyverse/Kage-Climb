@@ -146,11 +146,14 @@ import {
   deleteCustomWallpaper,
   deleteRedeemCode,
   executeWeeklySeasonReset,
+  gmCleanupOldRecords,
+  gmDirectGiftItem,
   gmFindGuildForEdit,
   gmLoadPlayerForEdit,
   gmResetPlayerScoresByNinjaId,
   gmUpdateGuildStats,
   gmUpdatePlayerStats,
+  lookupPlayerByNinjaId,
   rejectQrisOrder,
   revokeCoGm,
   revokeSpecialTitle,
@@ -526,6 +529,12 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const [wmRewardSouls, setWmRewardSouls] = useState<number>(initialWm.rewardSouls);
   const [wmItemType, setWmItemType] = useState<WeeklyMissionRewardItemType>(initialWm.rewardItemType);
   const [wmItemId, setWmItemId] = useState<string>(initialWm.rewardItemId ?? '');
+
+  // Direct GM Gift (supports archived/warehouse skins like Santa Rusa & wallpapers)
+  const [gmGiftNinjaId, setGmGiftNinjaId] = useState('');
+  const [gmGiftType, setGmGiftType] = useState<'skin' | 'wallpaper' | 'nick_style' | 'emote'>('skin');
+  const [gmGiftItemId, setGmGiftItemId] = useState('natal2026');
+  const [cleanupSummary, setCleanupSummary] = useState<string | null>(null);
 
   // Pure AI Skin Generator state (no legacy Studio presets/dropdowns)
   const [aiPrompt, setAiPrompt] = useState('');
@@ -1786,10 +1795,10 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
 
               {/* Weekly Mission Editor (Owner / GM Utama only) */}
               {!isCoGmOnly && (() => {
-                const selectableSkins = getAllSkins(false, false).filter(
+                const selectableSkins = getAllSkins(true, false).filter(
                   (s) => s.id !== 'default' && !s.gmOnly
                 );
-                const selectableWallpapers = getAllWallpapers(false, false).filter(
+                const selectableWallpapers = getAllWallpapers(true, false).filter(
                   (w) => w.id !== 'default' && !w.gmOnly
                 );
                 const selectableNicks = NICK_STYLES.filter((n) => n.id !== 'default');
@@ -5021,6 +5030,163 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     </button>
                   </div>
                 )}
+              </div>
+
+              {/* Direct GM Gift (includes archived / hidden / seasonal items like Santa Rusa) */}
+              {(() => {
+                const giftSkins = getAllSkins(true, false).filter((s) => s.id !== 'default' && !s.gmOnly);
+                const giftWalls = getAllWallpapers(true, false).filter((w) => w.id !== 'default' && !w.gmOnly);
+                const giftNicks = NICK_STYLES.filter((n) => n.id !== 'default');
+                const giftEmotes = EMOTES.filter((e) => e.id !== 'wave');
+                return (
+                  <div className="space-y-2 rounded-xl border border-pink-400/35 bg-[#241328] p-3">
+                    <div className="flex items-center gap-1.5">
+                      <Gift className="h-3.5 w-3.5 text-pink-300" />
+                      <span className="font-pixel text-[9px] text-pink-200">
+                        KIRIM HADIAH GM (TERMASUK ARSIP / GUDANG)
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-pink-100/80">
+                      Skin event/arsip seperti <strong>Santa Rusa</strong> yang disembunyikan dari Shop tetap bisa dikirim langsung ke inventori pemain di sini.
+                    </p>
+                    <input
+                      value={gmGiftNinjaId}
+                      onChange={(e) => setGmGiftNinjaId(e.target.value)}
+                      maxLength={20}
+                      placeholder="ID Ninja penerima (tanpa @)..."
+                      className="w-full rounded-lg border border-white/15 bg-[#120816] px-2.5 py-1.5 text-xs text-white"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                      <select
+                        value={gmGiftType}
+                        onChange={(e) => {
+                          const next = e.target.value as 'skin' | 'wallpaper' | 'nick_style' | 'emote';
+                          setGmGiftType(next);
+                          if (next === 'skin') setGmGiftItemId(giftSkins[0]?.id ?? '');
+                          else if (next === 'wallpaper') setGmGiftItemId(giftWalls[0]?.id ?? '');
+                          else if (next === 'nick_style') setGmGiftItemId(giftNicks[0]?.id ?? '');
+                          else setGmGiftItemId(giftEmotes[0]?.id ?? '');
+                        }}
+                        className="w-full rounded-lg border border-white/15 bg-[#120816] px-2 py-1.5 text-xs text-white"
+                      >
+                        <option value="skin">Skin Ninja</option>
+                        <option value="wallpaper">Wallpaper Profil</option>
+                        <option value="nick_style">Gaya Nick</option>
+                        <option value="emote">Emote</option>
+                      </select>
+                      <select
+                        value={gmGiftItemId}
+                        onChange={(e) => setGmGiftItemId(e.target.value)}
+                        className="w-full rounded-lg border border-white/15 bg-[#120816] px-2 py-1.5 text-xs text-white"
+                      >
+                        {gmGiftType === 'skin' &&
+                          giftSkins.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} {s.active === false ? '(Gudang)' : ''}
+                            </option>
+                          ))}
+                        {gmGiftType === 'wallpaper' &&
+                          giftWalls.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.name} {w.active === false ? '(Gudang)' : ''}
+                            </option>
+                          ))}
+                        {gmGiftType === 'nick_style' &&
+                          giftNicks.map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.name}
+                            </option>
+                          ))}
+                        {gmGiftType === 'emote' &&
+                          giftEmotes.map((em) => (
+                            <option key={em.id} value={em.id}>
+                              {em.shortLabel}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        if (!gmGiftNinjaId.trim() || !gmGiftItemId) {
+                          flash('err', 'Isi ID Ninja penerima dan pilih item dulu.');
+                          return;
+                        }
+                        setBusy(true);
+                        try {
+                          const target = await lookupPlayerByNinjaId(gmGiftNinjaId.trim());
+                          await gmDirectGiftItem(target, {
+                            itemType: gmGiftType,
+                            itemId: gmGiftItemId,
+                          });
+                          flash(
+                            'ok',
+                            `Hadiah berhasil dikirim langsung ke inventori @${target.username}!`
+                          );
+                          setGmGiftNinjaId('');
+                        } catch (e) {
+                          flash(
+                            'err',
+                            e instanceof Error ? e.message : 'Gagal mengirim hadiah.'
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="pixel-btn font-pixel w-full cursor-pointer bg-pink-600 py-2 text-[9px] text-white hover:bg-pink-500"
+                    >
+                      KIRIM KE INVENTORI PEMAIN
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {/* Database Cleanup (Owner only, zero Firebase Console needed) */}
+              <div className="space-y-2 rounded-xl border border-amber-400/35 bg-[#231b10] p-3">
+                <div className="flex items-center gap-1.5">
+                  <Trash2 className="h-3.5 w-3.5 text-amber-300" />
+                  <span className="font-pixel text-[9px] text-amber-200">
+                    BERSIHKAN DATA LAMA DATABASE
+                  </span>
+                </div>
+                <p className="text-[10px] text-amber-100/80">
+                  Hapus otomatis arsip lama yang sudah tidak terpakai (berita kedaluwarsa, order QRIS selesai &gt;30 hari, hadiah sudah diklaim &gt;14 hari, &amp; klaim musim &gt;60 hari) langsung dari sini tanpa buka Firebase Console. Log kode redeem tetap disimpan agar kode lama tidak bisa diklaim dua kali.
+                </p>
+                {cleanupSummary && (
+                  <div className="rounded-lg border border-amber-300/25 bg-black/30 px-2.5 py-1.5 text-[10px] text-amber-100">
+                    {cleanupSummary}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setCleanupSummary(null);
+                    try {
+                      const res = await gmCleanupOldRecords();
+                      const skipNote =
+                        res.skipped.length > 0 ? ` (Dilewati: ${res.skipped.join(', ')})` : '';
+                      const text =
+                        res.totalDeleted === 0
+                          ? `Database sudah rapi — tidak ada data lama yang perlu dihapus saat ini.${skipNote}`
+                          : `Berhasil hapus ${res.totalDeleted} data lama (Berita: ${res.expiredNews}, QRIS: ${res.oldQrisOrders}, Gift: ${res.claimedGifts}, Klaim Musim: ${res.claimedSeasonClaims}).${skipNote}`;
+                      setCleanupSummary(text);
+                      flash('ok', text);
+                    } catch (e) {
+                      flash(
+                        'err',
+                        e instanceof Error ? e.message : 'Gagal membersihkan data lama.'
+                      );
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="pixel-btn font-pixel w-full cursor-pointer bg-amber-600 py-2 text-[9px] text-white hover:bg-amber-500"
+                >
+                  BERSIHKAN SEKARANG
+                </button>
               </div>
             </div>
           )}

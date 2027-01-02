@@ -2163,6 +2163,11 @@ export async function gmDirectGiftItem(
       ? (data.ownedSkins as string[]).filter((e) => typeof e === 'string')
       : ['default'];
     payload.ownedSkins = Array.from(new Set([...cur, 'default', item.itemId]));
+  } else if (item.itemType === 'wallpaper') {
+    const cur = Array.isArray(data.ownedWallpapers)
+      ? (data.ownedWallpapers as string[]).filter((e) => typeof e === 'string')
+      : ['default'];
+    payload.ownedWallpapers = Array.from(new Set([...cur, 'default', item.itemId]));
   } else if (item.itemType === 'nick_style') {
     const cur = Array.isArray(data.ownedNickStyles)
       ? (data.ownedNickStyles as string[]).filter((e) => typeof e === 'string')
@@ -2513,5 +2518,115 @@ export async function claimWeeklyMissionReward(
     summary: parts.join(' · ') || 'Hadiah berhasil diklaim!',
   };
 }
+
+export interface GmCleanupSummary {
+  expiredNews: number;
+  oldQrisOrders: number;
+  claimedGifts: number;
+  claimedSeasonClaims: number;
+  totalDeleted: number;
+  skipped: string[];
+}
+
+/**
+ * Deletes old/expired Firestore records strictly within existing isGM() list+delete rules
+ * (no Firebase Console needed and no firestore.rules changes needed).
+ * Note: redeem_claims is intentionally kept untouched so players cannot re-claim old codes.
+ * Bounded to limit(100) per collection per click for quota safety.
+ */
+export async function gmCleanupOldRecords(): Promise<GmCleanupSummary> {
+  const now = Date.now();
+  const qrisCutoffMs = now - 30 * 24 * 60 * 60 * 1000;
+  const giftCutoffMs = now - 14 * 24 * 60 * 60 * 1000;
+  const claimCutoffMs = now - 60 * 24 * 60 * 60 * 1000;
+
+  const summary: GmCleanupSummary = {
+    expiredNews: 0,
+    oldQrisOrders: 0,
+    claimedGifts: 0,
+    claimedSeasonClaims: 0,
+    totalDeleted: 0,
+    skipped: [],
+  };
+
+  type Bucket = 'expiredNews' | 'oldQrisOrders' | 'claimedGifts' | 'claimedSeasonClaims';
+  const deleteTargets: Array<{ ref: ReturnType<typeof doc>; bucket: Bucket }> = [];
+
+  const scan = async (
+    label: string,
+    fn: () => Promise<void>
+  ) => {
+    try {
+      await fn();
+    } catch {
+      summary.skipped.push(label);
+    }
+  };
+
+  // 1) Expired news (allow list: true, allow delete: isStaff)
+  await scan('Berita', async () => {
+    const newsSnap = await getDocs(query(collection(db, 'news'), limit(100)));
+    for (const d of newsSnap.docs) {
+      const exp = Number(d.data().expiresAtMs || 0);
+      if (exp > 0 && exp < now) {
+        deleteTargets.push({ ref: d.ref, bucket: 'expiredNews' });
+      }
+    }
+  });
+
+  // 2) Processed QRIS orders older than 30 days (allow list: isStaff, allow delete: isGM)
+  await scan('Order QRIS', async () => {
+    const qrisSnap = await getDocs(query(collection(db, 'qris_orders'), limit(100)));
+    for (const d of qrisSnap.docs) {
+      const data = d.data();
+      const status = String(data.status || '');
+      const createdMs = toMillis(data.createdAt);
+      if ((status === 'approved' || status === 'rejected') && createdMs > 0 && createdMs < qrisCutoffMs) {
+        deleteTargets.push({ ref: d.ref, bucket: 'oldQrisOrders' });
+      }
+    }
+  });
+
+  // 3) Claimed gifts older than 14 days (allow list: isGM, allow delete: isGM)
+  await scan('Gift', async () => {
+    const giftSnap = await getDocs(query(collection(db, 'gifts'), limit(100)));
+    for (const d of giftSnap.docs) {
+      const data = d.data();
+      const createdMs = toMillis(data.claimedAt) || toMillis(data.createdAt);
+      if (data.claimed === true && createdMs > 0 && createdMs < giftCutoffMs) {
+        deleteTargets.push({ ref: d.ref, bucket: 'claimedGifts' });
+      }
+    }
+  });
+
+  // 4) Claimed season reward records older than 60 days (allow list: isGM, allow delete: isGM)
+  await scan('Klaim Musim', async () => {
+    const seasonSnap = await getDocs(query(collection(db, 'season_claims'), limit(100)));
+    for (const d of seasonSnap.docs) {
+      const data = d.data();
+      const createdMs = toMillis(data.createdAt);
+      if (data.claimed === true && createdMs > 0 && createdMs < claimCutoffMs) {
+        deleteTargets.push({ ref: d.ref, bucket: 'claimedSeasonClaims' });
+      }
+    }
+  });
+
+  // Commit in chunks of 400
+  for (let i = 0; i < deleteTargets.length; i += 400) {
+    const chunk = deleteTargets.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const item of chunk) {
+      batch.delete(item.ref);
+    }
+    await batch.commit();
+    for (const item of chunk) {
+      summary[item.bucket] += 1;
+      summary.totalDeleted += 1;
+    }
+  }
+
+  return summary;
+}
+
 
 
