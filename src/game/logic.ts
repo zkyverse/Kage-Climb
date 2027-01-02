@@ -23,6 +23,8 @@ export const SAFE_OPENING_SEGMENTS = 3;
 export const COIN_BONUS_POINTS = 5;
 export const COIN_MIN_HEIGHT = 15;
 export const LOOT_MIN_HEIGHT = 50;
+/** Soul orbs appear only once the sky turns crimson red (120m+) during Soul Event. */
+export const SOUL_MIN_HEIGHT = 120;
 
 export function createSeededRng(seed: number): () => number {
   let s = (Math.floor(Math.abs(seed)) || 1) >>> 0;
@@ -124,12 +126,12 @@ export function generateNextSegment(
   const effectiveCoinChance = Math.min(0.65, diff.coinChance * coinMultiplier);
 
   // In Kilat Puncak mode, place challenging +2.5s hourglass pickups periodically on safe lanes!
-  // Loot gates: Coins start at 15m, Soul/Snow/Event tokens start at 50m.
+  // Loot gates: Coins start at 15m, Snow/Event tokens start at 50m, Soul orbs start in crimson zone (120m+).
   if (mode === 'rush' && index >= 7 && index < (targetHeight ?? 80) - 3 && index % 8 === 0) {
     timeBonus = safeLane;
   } else if (index >= COIN_MIN_HEIGHT && coinRoll < effectiveCoinChance) {
     coin = safeLane;
-  } else if (soulActive && index >= LOOT_MIN_HEIGHT && soulRoll < (snowActive ? 0.16 : 0.24)) {
+  } else if (soulActive && index >= SOUL_MIN_HEIGHT && soulRoll < (snowActive ? 0.16 : 0.24)) {
     soul = safeLane;
   } else if (snowActive && index >= LOOT_MIN_HEIGHT && snowRoll < 0.22) {
     snowflake = safeLane;

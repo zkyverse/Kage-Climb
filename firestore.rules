@@ -43,7 +43,7 @@ service cloud.firestore {
 
     function isValidUserPublic(data, uid) {
       return data.keys().hasAll(['uid', 'username', 'usernameLower', 'displayName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedEmotes', 'ownedNickStyles', 'equippedNickStyle', 'specialTitle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedEmotes', 'ownedNickStyles', 'equippedNickStyle', 'ownedWallpapers', 'equippedWallpaper', 'specialTitle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'createdAt', 'updatedAt']) &&
         data.uid is string && data.uid == uid &&
         (isValidUsername(data.username) || (isGM() && isValidGmUsername(data.username))) &&
         isValidUsernameLower(data.usernameLower) &&
@@ -63,6 +63,8 @@ service cloud.firestore {
         (!('ownedEmotes' in data) || (data.ownedEmotes is list && data.ownedEmotes.size() <= 20)) &&
         (!('ownedNickStyles' in data) || (data.ownedNickStyles is list && data.ownedNickStyles.size() <= 40)) &&
         (!('equippedNickStyle' in data) || data.equippedNickStyle == null || (data.equippedNickStyle is string && data.equippedNickStyle.size() <= 40)) &&
+        (!('ownedWallpapers' in data) || (data.ownedWallpapers is list && data.ownedWallpapers.size() <= 60)) &&
+        (!('equippedWallpaper' in data) || data.equippedWallpaper == null || (data.equippedWallpaper is string && data.equippedWallpaper.size() <= 64)) &&
         (!('specialTitle' in data) || data.specialTitle == null || data.specialTitle in ['vip', 'chairman', 'executive']) &&
         (!('lastPlayedAtMs' in data) || data.lastPlayedAtMs == null || (data.lastPlayedAtMs is number && data.lastPlayedAtMs >= 0)) &&
         (!('topBestRank' in data) || data.topBestRank == null || (data.topBestRank is number && data.topBestRank >= 1 && data.topBestRank <= 100)) &&
@@ -144,7 +146,7 @@ service cloud.firestore {
 
     function isValidDuelRoom(data, roomId) {
       return data.keys().hasAll(['roomId', 'status', 'isPublicMatchmaking', 'seed', 'summitHeight', 'hostUid', 'hostName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['roomId', 'status', 'isPublicMatchmaking', 'seed', 'summitHeight', 'hostUid', 'hostName', 'guestUid', 'guestName', 'winnerUid', 'startedAtMs', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['roomId', 'status', 'isPublicMatchmaking', 'seed', 'summitHeight', 'hostUid', 'hostName', 'guestUid', 'guestName', 'winnerUid', 'declinedByUid', 'startedAtMs', 'createdAt', 'updatedAt']) &&
         data.roomId is string && data.roomId == roomId &&
         data.status in ['waiting', 'countdown', 'playing', 'finished', 'cancelled'] &&
         data.isPublicMatchmaking is bool &&
@@ -155,6 +157,7 @@ service cloud.firestore {
         (!('guestUid' in data) || data.guestUid == null || (data.guestUid is string && data.guestUid.size() <= 128)) &&
         (!('guestName' in data) || data.guestName == null || (data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 20)) &&
         (!('winnerUid' in data) || data.winnerUid == null || (data.winnerUid is string && data.winnerUid.size() <= 128)) &&
+        (!('declinedByUid' in data) || data.declinedByUid == null || (data.declinedByUid is string && data.declinedByUid.size() <= 128)) &&
         (!('startedAtMs' in data) || data.startedAtMs == null || (data.startedAtMs is number && data.startedAtMs >= 0)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -188,11 +191,13 @@ service cloud.firestore {
       allow update: if isValidId(userId) && (
         (
           isGM() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'trophies', 'accountExp', 'accountLevel', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['specialTitle', 'ownedEmotes', 'ownedSkins', 'ownedNickStyles', 'ownedWallpapers', 'equippedWallpaper', 'trophies', 'accountExp', 'accountLevel', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'updatedAt']) &&
           (!('specialTitle' in incoming().diff(existing()).affectedKeys()) || incoming().specialTitle == null || incoming().specialTitle in ['vip', 'chairman', 'executive']) &&
           (!('ownedEmotes' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedEmotes is list && incoming().ownedEmotes.size() <= 20)) &&
           (!('ownedSkins' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedSkins is list && incoming().ownedSkins.size() <= 80)) &&
           (!('ownedNickStyles' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedNickStyles is list && incoming().ownedNickStyles.size() <= 40)) &&
+          (!('ownedWallpapers' in incoming().diff(existing()).affectedKeys()) || (incoming().ownedWallpapers is list && incoming().ownedWallpapers.size() <= 60)) &&
+          (!('equippedWallpaper' in incoming().diff(existing()).affectedKeys()) || incoming().equippedWallpaper == null || (incoming().equippedWallpaper is string && incoming().equippedWallpaper.size() <= 64)) &&
           (!('trophies' in incoming().diff(existing()).affectedKeys()) || (incoming().trophies is number && incoming().trophies >= 0 && incoming().trophies <= 1000000)) &&
           (!('accountExp' in incoming().diff(existing()).affectedKeys()) || (incoming().accountExp is number && incoming().accountExp >= 0 && incoming().accountExp <= 1000000000)) &&
           (!('accountLevel' in incoming().diff(existing()).affectedKeys()) || (incoming().accountLevel is number && incoming().accountLevel >= 1 && incoming().accountLevel <= 100000)) &&
@@ -225,7 +230,7 @@ service cloud.firestore {
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedNickStyles', 'equippedNickStyle', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'bio', 'trophies', 'accountExp', 'accountLevel', 'isGameMaster', 'guildId', 'coins', 'crystals', 'snowflakes', 'snowEpoch', 'eventTokens', 'souls', 'ownedSkins', 'equippedSkin', 'ownedEmotes', 'ownedNickStyles', 'equippedNickStyle', 'ownedWallpapers', 'equippedWallpaper', 'lastPlayedAtMs', 'topBestRank', 'top10Count', 'top10ClassicCount', 'top10RushCount', 'lastSeasonLabel', 'topClassicBestRank', 'topClassicBestScore', 'topClassicBestDate', 'topRushBestRank', 'topRushBestTimeMs', 'topRushBestDate', 'allTimeClassicScore', 'allTimeClassicHeight', 'allTimeClassicCombo', 'allTimeRushTimeMs', 'updatedAt']) &&
           (
             !('accountExp' in incoming().diff(existing()).affectedKeys()) ||
             (
@@ -674,7 +679,9 @@ service cloud.firestore {
     match /global_config/{configId} {
       allow get: if configId == 'events';
       allow create: if isGM() && configId == 'events' &&
-        incoming().keys().hasOnly(['coinRainEnabled', 'coinRainUntilMs', 'coinRaidMultiplier', 'snowEnabled', 'snowUntilMs', 'soulEnabled', 'soulUntilMs', 'seasonalEvent', 'broadcastBanner', 'lastResetSeasonKey', 'activeBgmId', 'guildMission', 'gmHideClassic', 'gmHideRush', 'gmHideLevel', 'skinPricing', 'shopBundles', 'botConfig', 'bioEnabled', 'snowResetEpoch', 'updatedAt']) &&
+        incoming().keys().hasOnly(['coinRainEnabled', 'coinRainUntilMs', 'coinRaidMultiplier', 'snowEnabled', 'snowUntilMs', 'soulEnabled', 'soulUntilMs', 'seasonalEvent', 'broadcastBanner', 'lastResetSeasonKey', 'activeBgmId', 'guildMission', 'weeklyMission', 'gmHideClassic', 'gmHideRush', 'gmHideLevel', 'skinPricing', 'shopBundles', 'starsConfig', 'botConfig', 'bioEnabled', 'snowResetEpoch', 'updatedAt']) &&
+        (!('starsConfig' in incoming()) || incoming().starsConfig == null || incoming().starsConfig is map) &&
+        (!('weeklyMission' in incoming()) || incoming().weeklyMission == null || incoming().weeklyMission is map) &&
         incoming().coinRainEnabled is bool &&
         incoming().snowEnabled is bool &&
         (incoming().coinRainUntilMs == null || incoming().coinRainUntilMs is number) &&
@@ -703,7 +710,9 @@ service cloud.firestore {
       allow update: if configId == 'events' && (
         (
           isGM() &&
-          incoming().keys().hasOnly(['coinRainEnabled', 'coinRainUntilMs', 'coinRaidMultiplier', 'snowEnabled', 'snowUntilMs', 'soulEnabled', 'soulUntilMs', 'seasonalEvent', 'broadcastBanner', 'lastResetSeasonKey', 'activeBgmId', 'guildMission', 'gmHideClassic', 'gmHideRush', 'gmHideLevel', 'skinPricing', 'shopBundles', 'botConfig', 'bioEnabled', 'snowResetEpoch', 'updatedAt']) &&
+          incoming().keys().hasOnly(['coinRainEnabled', 'coinRainUntilMs', 'coinRaidMultiplier', 'snowEnabled', 'snowUntilMs', 'soulEnabled', 'soulUntilMs', 'seasonalEvent', 'broadcastBanner', 'lastResetSeasonKey', 'activeBgmId', 'guildMission', 'weeklyMission', 'gmHideClassic', 'gmHideRush', 'gmHideLevel', 'skinPricing', 'shopBundles', 'starsConfig', 'botConfig', 'bioEnabled', 'snowResetEpoch', 'updatedAt']) &&
+          (!('starsConfig' in incoming()) || incoming().starsConfig == null || incoming().starsConfig is map) &&
+          (!('weeklyMission' in incoming()) || incoming().weeklyMission == null || incoming().weeklyMission is map) &&
           incoming().coinRainEnabled is bool &&
           incoming().snowEnabled is bool &&
           (incoming().coinRainUntilMs == null || incoming().coinRainUntilMs is number) &&
@@ -761,6 +770,12 @@ service cloud.firestore {
       allow create, update, delete: if isGM();
     }
 
+    // --- GM-Locked Custom Profile Wallpapers Studio ---
+    match /custom_wallpapers/{wallpaperId} {
+      allow get, list: if true;
+      allow create, update, delete: if isGM();
+    }
+
     // --- Ban Control (GM: full; Co-GM: temp bans <= 24h on non-staff only) ---
     match /bans/{uid} {
       allow get: if isSignedIn();
@@ -799,12 +814,18 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().status == 'pending' &&
         (
-          ('itemType' in incoming() && incoming().itemType in ['emote', 'skin', 'nick_style', 'bundle'] && 'itemId' in incoming() && incoming().itemId is string) ||
+          ('itemType' in incoming() && incoming().itemType in ['emote', 'skin', 'nick_style', 'bundle', 'wallpaper'] && 'itemId' in incoming() && incoming().itemId is string) ||
           ('emoteId' in incoming() && incoming().emoteId is string)
         ) &&
         incoming().amountIdr is number && incoming().amountIdr >= 1000 && incoming().amountIdr <= 1000000;
       allow get, list: if isSignedIn() && (isStaff() || resource.data.uid == request.auth.uid);
       allow update, delete: if isGM();
+    }
+
+    // --- Telegram Stars Orders (Server-Only Writes via Firebase Admin) ---
+    match /stars_orders/{orderId} {
+      allow get, list: if isSignedIn() && (isGM() || resource.data.uid == request.auth.uid);
+      allow write: if false;
     }
 
     // --- Player-to-Player Currency Skin/NickStyle Gifts (Atomic Claim Flow) ---
@@ -840,11 +861,11 @@ service cloud.firestore {
     match /season_claims/{claimId} {
       allow get, list: if isSignedIn() && (isGM() || resource.data.uid == request.auth.uid);
       allow create, delete: if isGM();
-      allow update: if isSignedIn() &&
+      allow update: if isGM() || (isSignedIn() &&
         existing().uid == request.auth.uid &&
         existing().claimed == false &&
         incoming().claimed == true &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['claimed']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['claimed']));
     }
 
     // --- GM-Locked News Broadcasts (Co-GM can moderate/delete) ---
@@ -943,6 +964,15 @@ service cloud.firestore {
             existing().status == 'waiting' &&
             incoming().status == 'cancelled' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 5: Invited friend declines a private waiting room
+          (
+            existing().isPublicMatchmaking == false &&
+            existing().status == 'waiting' &&
+            existing().hostUid != request.auth.uid &&
+            incoming().status == 'cancelled' &&
+            incoming().declinedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'declinedByUid', 'updatedAt'])
           )
         );
 

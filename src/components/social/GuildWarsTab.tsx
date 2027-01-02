@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { getBotGuilds, isBotGuildId } from '../../game/bots';
+import { GlobalEventsConfig } from '../../game/events';
 import {
   GUILD_WAR_LOSS_EXP,
   GUILD_WAR_WIN_EXP,
   GuildRole,
+  getGuildLevelInfo,
   isGuildOfficer,
   matchesGuildSearch,
 } from '../../game/guild';
@@ -26,10 +29,42 @@ export interface ActiveWarDuelContext {
   warLabel: string;
 }
 
+interface BotWarPendingItem {
+  id: string;
+  targetGuildId: string;
+  targetGuildName: string;
+  targetGuildTag: string;
+  createdAtMs: number;
+}
+
+const BOT_WAR_STORAGE_PREFIX = 'kage_bot_war_pending_v1_';
+
+function loadBotWarPending(guildId: string): BotWarPendingItem[] {
+  if (typeof window === 'undefined' || !guildId) return [];
+  try {
+    const raw = window.localStorage.getItem(`${BOT_WAR_STORAGE_PREFIX}${guildId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBotWarPending(guildId: string, items: BotWarPendingItem[]): void {
+  if (typeof window === 'undefined' || !guildId) return;
+  try {
+    window.localStorage.setItem(`${BOT_WAR_STORAGE_PREFIX}${guildId}`, JSON.stringify(items));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 interface GuildWarsTabProps {
   profile: PlayerProfile;
   myGuild: GuildData | null;
   myRole: GuildRole;
+  eventsConfig?: GlobalEventsConfig;
   onStartWarDuel: (room: DuelRoomData, context: ActiveWarDuelContext) => void;
 }
 
@@ -37,10 +72,12 @@ export const GuildWarsTab: React.FC<GuildWarsTabProps> = ({
   profile,
   myGuild,
   myRole,
+  eventsConfig,
   onStartWarDuel,
 }) => {
   const [wars, setWars] = useState<GuildWarData[]>([]);
   const [otherGuilds, setOtherGuilds] = useState<GuildData[]>([]);
+  const [botPendingOut, setBotPendingOut] = useState<BotWarPendingItem[]>([]);
   const [targetSearch, setTargetSearch] = useState('');
   const [selectedTarget, setSelectedTarget] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,14 +90,79 @@ export const GuildWarsTab: React.FC<GuildWarsTabProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!myGuild?.guildId) {
+      setBotPendingOut([]);
+      return;
+    }
+    setBotPendingOut(loadBotWarPending(myGuild.guildId));
+  }, [myGuild?.guildId]);
+
+  useEffect(() => {
     void fetchAllGuilds()
       .then((list) => {
-        const filtered = myGuild ? list.filter((g) => g.guildId !== myGuild.guildId) : list;
+        const botGuilds: GuildData[] = getBotGuilds(eventsConfig?.botConfig, Date.now()).map(
+          (bg) => ({
+            guildId: bg.guildId,
+            name: bg.name,
+            tag: bg.tag,
+            description: bg.description,
+            logoDataUrl: bg.logoDataUrl,
+            joinMode: bg.joinMode,
+            minTrophies: bg.minTrophies,
+            minLevel: bg.minLevel,
+            leaderUid: bg.leaderUid,
+            coLeaderUids: bg.coLeaderUids,
+            memberUids: bg.memberUids,
+            memberCount: bg.memberCount,
+            invitedUids: [],
+            exp: bg.exp,
+            level: getGuildLevelInfo(bg.exp).level,
+            wins: bg.wins,
+            losses: bg.losses,
+            createdAtMs: 0,
+          })
+        );
+        const merged = [...list];
+        const seen = new Set(list.map((g) => g.guildId));
+        for (const bg of botGuilds) {
+          if (!seen.has(bg.guildId)) {
+            seen.add(bg.guildId);
+            merged.push(bg);
+          }
+        }
+        const filtered = myGuild ? merged.filter((g) => g.guildId !== myGuild.guildId) : merged;
         setOtherGuilds(filtered);
         if (filtered.length > 0 && !selectedTarget) setSelectedTarget(filtered[0].guildId);
       })
-      .catch(() => setOtherGuilds([]));
-  }, [myGuild, selectedTarget]);
+      .catch(() => {
+        const botGuilds: GuildData[] = getBotGuilds(eventsConfig?.botConfig, Date.now()).map(
+          (bg) => ({
+            guildId: bg.guildId,
+            name: bg.name,
+            tag: bg.tag,
+            description: bg.description,
+            logoDataUrl: bg.logoDataUrl,
+            joinMode: bg.joinMode,
+            minTrophies: bg.minTrophies,
+            minLevel: bg.minLevel,
+            leaderUid: bg.leaderUid,
+            coLeaderUids: bg.coLeaderUids,
+            memberUids: bg.memberUids,
+            memberCount: bg.memberCount,
+            invitedUids: [],
+            exp: bg.exp,
+            level: getGuildLevelInfo(bg.exp).level,
+            wins: bg.wins,
+            losses: bg.losses,
+            createdAtMs: 0,
+          })
+        );
+        const filtered = myGuild
+          ? botGuilds.filter((g) => g.guildId !== myGuild.guildId)
+          : botGuilds;
+        setOtherGuilds(filtered);
+      });
+  }, [myGuild, selectedTarget, eventsConfig?.botConfig]);
 
   const amOfficer = isGuildOfficer(myRole);
 
@@ -75,13 +177,41 @@ export const GuildWarsTab: React.FC<GuildWarsTabProps> = ({
     setInfoMsg('');
     setBusy(true);
     try {
-      await createGuildWarChallenge(profile, myGuild, target);
-      setInfoMsg(`Tantangan perang terkirim ke ${target.name}!`);
+      if (isBotGuildId(target.guildId)) {
+        const already = botPendingOut.some((p) => p.targetGuildId === target.guildId);
+        if (already) {
+          setInfoMsg(`Tantangan ke ${target.name} sudah terkirim, masih menunggu jawaban.`);
+          return;
+        }
+        const next: BotWarPendingItem[] = [
+          {
+            id: `BW_${Date.now()}`,
+            targetGuildId: target.guildId,
+            targetGuildName: target.name,
+            targetGuildTag: target.tag,
+            createdAtMs: Date.now(),
+          },
+          ...botPendingOut,
+        ].slice(0, 12);
+        setBotPendingOut(next);
+        saveBotWarPending(myGuild.guildId, next);
+        setInfoMsg(`Tantangan perang terkirim ke ${target.name}!`);
+      } else {
+        await createGuildWarChallenge(profile, myGuild, target);
+        setInfoMsg(`Tantangan perang terkirim ke ${target.name}!`);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengirim tantangan.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleCancelBotChallenge = (id: string) => {
+    if (!myGuild) return;
+    const next = botPendingOut.filter((p) => p.id !== id);
+    setBotPendingOut(next);
+    saveBotWarPending(myGuild.guildId, next);
   };
 
   const handleClaimSlot = async (war: GuildWarData, slotIdx: number, side: 'A' | 'B') => {
@@ -221,6 +351,23 @@ export const GuildWarsTab: React.FC<GuildWarsTabProps> = ({
       {myPendingOut.map((w) => (
         <div key={w.warId} className="border-2 border-[#3b242e] bg-[#160f24] px-3 py-2 text-xs text-[#cbb9d9]">
           Menunggu jawaban dari <strong>{w.guildBName}</strong>...
+        </div>
+      ))}
+      {botPendingOut.map((bw) => (
+        <div
+          key={bw.id}
+          className="flex items-center justify-between gap-2 border-2 border-[#3b242e] bg-[#160f24] px-3 py-2 text-xs text-[#cbb9d9]"
+        >
+          <span>
+            Menunggu jawaban dari <strong>{bw.targetGuildName}</strong> ({bw.targetGuildTag})...
+          </span>
+          <button
+            type="button"
+            onClick={() => handleCancelBotChallenge(bw.id)}
+            className="shrink-0 cursor-pointer text-[10px] font-bold text-[#ff8787] hover:underline"
+          >
+            Batal
+          </button>
         </div>
       ))}
 

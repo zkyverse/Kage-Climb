@@ -39,6 +39,19 @@ import { isNickStyleUnlocked } from './game/nickStyles';
 import { getTitleRank, isGameMasterAccount } from './game/ranks';
 import { SeasonClaimDoc } from './game/seasons';
 import { NinjaSkinDef, isSkinUnlocked, registerCustomSkins } from './game/skins';
+import {
+  ProfileWallpaperDef,
+  isWallpaperUnlocked,
+  setCustomWallpapers as registerCustomWallpapers,
+} from './game/wallpapers';
+import {
+  DEFAULT_WEEKLY_MISSION,
+  loadWeeklyProgressLocal,
+  recordWeeklyRankedDuel,
+  recordWeeklySoloRun,
+  sanitizeWeeklyMissionConfig,
+  saveWeeklyProgressLocal,
+} from './game/weeklyMission';
 import { loadLeaderboard, loadMuted } from './game/storage';
 import {
   LEADERBOARD_LIMIT,
@@ -55,6 +68,7 @@ import {
   isTelegramMiniApp,
   shouldReauthTelegramAccount,
 } from './game/telegram';
+import { auth } from './firebase';
 import {
   PlayerProfile,
   addAccountExp,
@@ -76,8 +90,10 @@ import {
   claimSeasonReward,
   equipNickStyle,
   equipNinjaSkin,
+  equipProfileWallpaper,
   executeWeeklySeasonReset,
   subscribeCustomSkins,
+  subscribeCustomWallpapers,
   subscribeGlobalEvents,
   subscribeMyCoGmStatus,
   subscribeMyIncomingGifts,
@@ -113,6 +129,8 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showSocialModal, setShowSocialModal] = useState(false);
   const [socialInitialTab, setSocialInitialTab] = useState<SocialTabId>('friends');
+  const [socialInitialFriendUid, setSocialInitialFriendUid] = useState<string | null>(null);
+  const [activeFriendDuelUid, setActiveFriendDuelUid] = useState<string | null>(null);
   const [socialFromDuelLobby, setSocialFromDuelLobby] = useState(false);
   const [showShopModal, setShowShopModal] = useState(false);
   const [showEventModal, setShowEventModal] = useState(false);
@@ -138,6 +156,8 @@ export default function App() {
   const [eventsLoadedFromServer, setEventsLoadedFromServer] = useState(false);
   const [customSkins, setCustomSkins] = useState<NinjaSkinDef[]>([]);
   const [customSkinsLoaded, setCustomSkinsLoaded] = useState(false);
+  const [customWallpapers, setCustomWallpapers] = useState<ProfileWallpaperDef[]>([]);
+  const [customWallpapersLoaded, setCustomWallpapersLoaded] = useState(false);
   const [myQrisOrders, setMyQrisOrders] = useState<QrisOrderDoc[]>([]);
   const [mySeasonClaims, setMySeasonClaims] = useState<SeasonClaimDoc[]>([]);
   const [myIncomingGifts, setMyIncomingGifts] = useState<GiftDoc[]>([]);
@@ -252,6 +272,8 @@ export default function App() {
             ownedEmotes: ['wave'],
             ownedNickStyles: ['default'],
             equippedNickStyle: 'default',
+            ownedWallpapers: ['default'],
+            equippedWallpaper: 'default',
             bio: '',
             specialTitle: null,
           });
@@ -289,10 +311,16 @@ export default function App() {
       setCustomSkins(skins);
       setCustomSkinsLoaded(true);
     });
+    const unsubWallpapers = subscribeCustomWallpapers((items) => {
+      registerCustomWallpapers(items);
+      setCustomWallpapers(items);
+      setCustomWallpapersLoaded(true);
+    });
     const interval = window.setInterval(() => setEventTickNow(Date.now()), 30000);
     return () => {
       unsubEvents();
       unsubSkins();
+      unsubWallpapers();
       window.clearInterval(interval);
     };
   }, []);
@@ -374,12 +402,23 @@ export default function App() {
       setProfile((prev) => (prev ? { ...prev, equippedNickStyle: 'default' } : prev));
       void equipNickStyle(profile, 'default', false).catch(() => undefined);
     }
+    const curWp = profile.equippedWallpaper ?? 'default';
+    if (
+      customWallpapersLoaded &&
+      curWp !== 'default' &&
+      !isWallpaperUnlocked(curWp, profile.ownedWallpapers ?? ['default'], false, false)
+    ) {
+      setProfile((prev) => (prev ? { ...prev, equippedWallpaper: 'default' } : prev));
+      void equipProfileWallpaper(profile, 'default', false).catch(() => undefined);
+    }
   }, [
     profile,
     coGmLoaded,
     customSkinsLoaded,
+    customWallpapersLoaded,
     isCoGm,
     customSkins,
+    customWallpapers,
   ]);
 
   // Sync GM-selected global BGM track
@@ -771,6 +810,22 @@ export default function App() {
         );
       }
 
+      // Record progress toward Weekly Mission (cumulative meters & Kilat completion time)
+      const weeklyCfg = sanitizeWeeklyMissionConfig(
+        eventsConfig.weeklyMission ?? DEFAULT_WEEKLY_MISSION
+      );
+      if (weeklyCfg.enabled && (summary.height > 0 || summary.mode === 'rush')) {
+        const weekKey = getCurrentSeasonKey(Date.now());
+        const curWeekly = loadWeeklyProgressLocal(profile.uid, weekKey, weeklyCfg);
+        const nextWeekly = recordWeeklySoloRun(curWeekly, weeklyCfg, weekKey, {
+          mode: summary.mode === 'rush' ? 'rush' : 'classic',
+          height: summary.height,
+          timeMs: summary.timeMs,
+          outcome: summary.outcome === 'victory' ? 'victory' : 'gameover',
+        });
+        saveWeeklyProgressLocal(profile.uid, nextWeekly);
+      }
+
       if (!scoreEligible) {
         return;
       }
@@ -1147,9 +1202,20 @@ export default function App() {
       }
       if (activeWarContext) {
         void recordGuildWarRoundResult(activeWarContext.warId, activeWarContext.slot, winnerUid);
+      } else if (profile && activeDuelRoom?.isPublicMatchmaking) {
+        const won = winnerUid === profile.uid;
+        const weeklyCfg = sanitizeWeeklyMissionConfig(
+          eventsConfig.weeklyMission ?? DEFAULT_WEEKLY_MISSION
+        );
+        if (weeklyCfg.enabled) {
+          const weekKey = getCurrentSeasonKey(Date.now());
+          const curWeekly = loadWeeklyProgressLocal(profile.uid, weekKey, weeklyCfg);
+          const nextWeekly = recordWeeklyRankedDuel(curWeekly, weeklyCfg, weekKey, won);
+          saveWeeklyProgressLocal(profile.uid, nextWeekly);
+        }
       }
     },
-    [activeWarContext, profile]
+    [activeDuelRoom, activeWarContext, eventsConfig.weeklyMission, profile]
   );
 
   const bestScore = topClassic.length > 0 ? topClassic[0].score : 0;
@@ -1302,6 +1368,7 @@ export default function App() {
             setShowSocialModal(false);
             setSocialFromDuelLobby(false);
             setShowDuelLobby(false);
+            setActiveFriendDuelUid(null);
             setActiveDuelRoom(room);
           }}
           onClose={() => {
@@ -1317,6 +1384,8 @@ export default function App() {
         <SocialModal
           profile={profile}
           initialTab={socialInitialTab}
+          initialFriendUid={socialInitialFriendUid}
+          onInitialFriendHandled={() => setSocialInitialFriendUid(null)}
           zIndexClass={socialFromDuelLobby ? 'z-[60]' : 'z-50'}
           friendUnreadByPair={friendUnreadByPair}
           friendUnreadCount={friendUnreadTotal}
@@ -1330,14 +1399,16 @@ export default function App() {
           onStartWarDuel={(room, ctx) => {
             setShowSocialModal(false);
             setSocialFromDuelLobby(false);
+            setActiveFriendDuelUid(null);
             setActiveWarContext(ctx);
             setActiveDuelRoom(room);
           }}
-          onStartFriendDuel={(room) => {
+          onStartFriendDuel={(room, friendUid) => {
             setShowSocialModal(false);
             setSocialFromDuelLobby(false);
             setShowDuelLobby(false);
             setActiveWarContext(null);
+            setActiveFriendDuelUid(friendUid ?? null);
             setActiveDuelRoom(room);
           }}
           onInspectPlayer={(target) =>
@@ -1345,6 +1416,7 @@ export default function App() {
           }
           onClose={() => {
             setShowSocialModal(false);
+            setSocialInitialFriendUid(null);
             setSocialFromDuelLobby(false);
           }}
         />
@@ -1356,9 +1428,11 @@ export default function App() {
           profile={profile}
           isCoGm={isCoGm}
           customSkins={customSkins}
+          customWallpapers={customWallpapers}
           myQrisOrders={myQrisOrders}
           skinPricing={eventsConfig.skinPricing}
           shopBundles={eventsConfig.shopBundles}
+          starsConfig={eventsConfig.starsConfig}
           tokenLabel={activeTokenLabel}
           snowActive={snowActive}
           seasonalActive={effectiveSeasonal.active && effectiveSeasonal.theme !== 'snow'}
@@ -1381,6 +1455,8 @@ export default function App() {
         <EventModal
           profile={profile}
           eventsConfig={eventsConfig}
+          onProfilePatched={handleProfilePatched}
+          onToast={showToast}
           onClose={() => setShowEventModal(false)}
         />
       )}
@@ -1391,6 +1467,7 @@ export default function App() {
           open={showGmPanel}
           eventsConfig={eventsConfig}
           customSkins={customSkins}
+          customWallpapers={customWallpapers}
           isCoGmOnly={!profile?.isGameMaster && isCoGm}
           actorUid={profile?.uid || ''}
           onClose={() => setShowGmPanel(false)}
@@ -1424,9 +1501,49 @@ export default function App() {
           item={buyingQrisItem}
           profile={profile}
           pendingOrders={myQrisOrders}
+          starsConfig={eventsConfig.starsConfig}
           onClose={() => setBuyingQrisItem(null)}
           onSubmitted={() => {
             showToast('Permintaan QRIS terkirim! Tunggu persetujuan Game Master.');
+          }}
+          onStarsPaid={(paidItem) => {
+            showToast(
+              paidItem.isGift
+                ? `⭐ Pembayaran berhasil! ${paidItem.itemName} sedang dikirim ke ${paidItem.recipientUsername}.`
+                : `⭐ Pembayaran berhasil! ${paidItem.itemName} langsung terbuka otomatis.`
+            );
+            const currentUser = auth.currentUser;
+            if (!paidItem.isGift && currentUser) {
+              const refresh = (attempt: number) => {
+                void ensureUserProfile(currentUser)
+                  .then((fresh) => {
+                    if (!fresh) return;
+                    setProfile(fresh);
+                    const unlocked =
+                      paidItem.itemType === 'skin'
+                        ? fresh.ownedSkins.includes(paidItem.itemId)
+                        : paidItem.itemType === 'nick_style'
+                          ? Boolean(fresh.ownedNickStyles?.includes(paidItem.itemId))
+                          : paidItem.itemType === 'wallpaper'
+                            ? Boolean(fresh.ownedWallpapers?.includes(paidItem.itemId))
+                            : paidItem.itemType === 'emote'
+                              ? fresh.ownedEmotes.includes(paidItem.itemId)
+                              : Boolean(
+                                  (!paidItem.bundleSkinId ||
+                                    fresh.ownedSkins.includes(paidItem.bundleSkinId)) &&
+                                    (!paidItem.bundleEmoteId ||
+                                      fresh.ownedEmotes.includes(paidItem.bundleEmoteId))
+                                );
+                    if (!unlocked && attempt < 4) {
+                      window.setTimeout(() => refresh(attempt + 1), 900);
+                    }
+                  })
+                  .catch(() => {
+                    if (attempt < 4) window.setTimeout(() => refresh(attempt + 1), 900);
+                  });
+              };
+              window.setTimeout(() => refresh(0), 650);
+            }
           }}
         />
       )}
@@ -1509,11 +1626,19 @@ export default function App() {
           onDuelComplete={handleDuelComplete}
           onLeave={() => {
             const wasWar = Boolean(activeWarContext);
+            const wasFriendUid = activeFriendDuelUid;
             setActiveDuelRoom(null);
             setActiveWarContext(null);
+            setActiveFriendDuelUid(null);
             setShowDuelLobby(false);
             if (wasWar) {
               setSocialInitialTab('war');
+              setSocialInitialFriendUid(null);
+              setSocialFromDuelLobby(false);
+              setShowSocialModal(true);
+            } else if (wasFriendUid) {
+              setSocialInitialTab('friends');
+              setSocialInitialFriendUid(wasFriendUid);
               setSocialFromDuelLobby(false);
               setShowSocialModal(true);
             }

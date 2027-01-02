@@ -24,6 +24,7 @@ import {
   normalizeNicknameForRole,
 } from '../game/ranks';
 import { getAccountLevelInfo } from '../game/levels';
+import { toPositiveNumber } from '../game/seasons';
 import { NinjaSkinId } from '../game/skins';
 import { syncCloudLevelEntry } from './gameCloudService';
 
@@ -49,6 +50,8 @@ export interface PlayerProfile {
   ownedEmotes: string[];
   ownedNickStyles?: string[];
   equippedNickStyle?: string;
+  ownedWallpapers?: string[];
+  equippedWallpaper?: string;
   bio?: string;
   createdAtMs?: number | null;
   specialTitle?: SpecialTitleId | null;
@@ -242,6 +245,13 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
       typeof existingPublic.equippedNickStyle === 'string' && existingPublic.equippedNickStyle
         ? existingPublic.equippedNickStyle
         : 'default';
+    const ownedWallpapers = Array.isArray(existingPublic.ownedWallpapers)
+      ? (existingPublic.ownedWallpapers as string[]).filter((s) => typeof s === 'string')
+      : ['default'];
+    const equippedWallpaper =
+      typeof existingPublic.equippedWallpaper === 'string' && existingPublic.equippedWallpaper
+        ? existingPublic.equippedWallpaper
+        : 'default';
     const bio = typeof existingPublic.bio === 'string' ? existingPublic.bio : '';
     const rawCreated = existingPublic.createdAt as { toMillis?: () => number } | undefined;
     const createdAtMs =
@@ -254,10 +264,7 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
     const specialTitle = isValidSpecialTitle(existingPublic.specialTitle)
       ? existingPublic.specialTitle
       : null;
-    const topBestRank =
-      typeof existingPublic.topBestRank === 'number' && existingPublic.topBestRank >= 1
-        ? Math.floor(existingPublic.topBestRank)
-        : null;
+    const topBestRank = toPositiveNumber(existingPublic.topBestRank, 1);
     const top10Count = Number.isFinite(Number(existingPublic.top10Count))
       ? Math.max(0, Math.floor(Number(existingPublic.top10Count)))
       : 0;
@@ -269,24 +276,12 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
       : 0;
     const lastSeasonLabel =
       typeof existingPublic.lastSeasonLabel === 'string' ? existingPublic.lastSeasonLabel : null;
-    const topClassicBestRank =
-      typeof existingPublic.topClassicBestRank === 'number' && existingPublic.topClassicBestRank >= 1
-        ? Math.floor(existingPublic.topClassicBestRank)
-        : null;
-    const topClassicBestScore =
-      typeof existingPublic.topClassicBestScore === 'number' && existingPublic.topClassicBestScore >= 0
-        ? Math.floor(existingPublic.topClassicBestScore)
-        : null;
+    const topClassicBestRank = toPositiveNumber(existingPublic.topClassicBestRank, 1);
+    const topClassicBestScore = toPositiveNumber(existingPublic.topClassicBestScore, 0);
     const topClassicBestDate =
       typeof existingPublic.topClassicBestDate === 'string' ? existingPublic.topClassicBestDate : null;
-    const topRushBestRank =
-      typeof existingPublic.topRushBestRank === 'number' && existingPublic.topRushBestRank >= 1
-        ? Math.floor(existingPublic.topRushBestRank)
-        : null;
-    const topRushBestTimeMs =
-      typeof existingPublic.topRushBestTimeMs === 'number' && existingPublic.topRushBestTimeMs >= 1000
-        ? Math.floor(existingPublic.topRushBestTimeMs)
-        : null;
+    const topRushBestRank = toPositiveNumber(existingPublic.topRushBestRank, 1);
+    const topRushBestTimeMs = toPositiveNumber(existingPublic.topRushBestTimeMs, 1000);
     const topRushBestDate =
       typeof existingPublic.topRushBestDate === 'string' ? existingPublic.topRushBestDate : null;
     const allTimeClassicScore =
@@ -333,6 +328,8 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
       ownedEmotes,
       ownedNickStyles,
       equippedNickStyle,
+      ownedWallpapers,
+      equippedWallpaper,
       bio,
       createdAtMs,
       specialTitle,
@@ -443,6 +440,8 @@ export async function ensureUserProfile(user: User, preferredUsername?: string):
     ownedEmotes: ['wave'],
     ownedNickStyles: ['default'],
     equippedNickStyle: 'default',
+    ownedWallpapers: ['default'],
+    equippedWallpaper: 'default',
     bio: '',
     createdAtMs: Date.now(),
     equippedSkin: 'default',
@@ -607,6 +606,8 @@ export async function registerWithNinjaId(
       ownedEmotes: ['wave'],
       ownedNickStyles: ['default'],
       equippedNickStyle: 'default',
+      ownedWallpapers: ['default'],
+      equippedWallpaper: 'default',
       bio: '',
       createdAtMs: Date.now(),
       equippedSkin: 'default',

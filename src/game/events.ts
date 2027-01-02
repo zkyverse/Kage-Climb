@@ -1,5 +1,7 @@
 import type { BotConfig } from './bots';
 import type { ShopBundleDef, SkinPriceOverride } from './skins';
+import type { StarsConfig } from './stars';
+import type { WeeklyMissionConfig } from './weeklyMission';
 import {
   CustomThemeBlueprint,
   sanitizeCustomThemeBlueprint,
@@ -57,6 +59,8 @@ export interface GlobalEventsConfig {
   gmHideLevel?: boolean;
   skinPricing?: Record<string, SkinPriceOverride> | null;
   shopBundles?: ShopBundleDef[] | null;
+  starsConfig?: StarsConfig | null;
+  weeklyMission?: WeeklyMissionConfig | null;
   botConfig?: BotConfig | null;
   bioEnabled?: boolean;
   snowResetEpoch?: number;
@@ -88,6 +92,8 @@ export const DEFAULT_GLOBAL_EVENTS: GlobalEventsConfig = {
   gmHideLevel: false,
   skinPricing: null,
   shopBundles: null,
+  starsConfig: null,
+  weeklyMission: null,
   botConfig: null,
   bioEnabled: false,
   snowResetEpoch: 0,

@@ -4,6 +4,7 @@ import {
   Check,
   Crown,
   Gift,
+  Image as ImageIcon,
   Loader2,
   Music,
   QrCode,
@@ -11,6 +12,7 @@ import {
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Tag,
   Trash2,
   Trophy,
@@ -53,6 +55,15 @@ import {
   isGuildMissionActive,
   isSoulEventActive,
 } from '../game/events';
+import {
+  DEFAULT_WEEKLY_MISSION,
+  WEEKLY_MISSION_MAX_EXP,
+  WEEKLY_MISSION_REWARD_ITEM_LABELS,
+  WEEKLY_MISSION_TYPE_LABELS,
+  WeeklyMissionRewardItemType,
+  WeeklyMissionType,
+  sanitizeWeeklyMissionConfig,
+} from '../game/weeklyMission';
 import { SpecialTitleId } from '../game/ranks';
 import {
   SEASON_REWARD_SUMMARY_ROWS,
@@ -93,6 +104,31 @@ import {
   drawTrunkSegment,
 } from '../game/sprites';
 import { EMOTES, formatRupiah, getEmoteDef } from '../game/emotes';
+import { NICK_STYLES } from '../game/nickStyles';
+import {
+  PROFILE_WALLPAPERS,
+  ProfileWallpaperCurrency,
+  ProfileWallpaperDef,
+  ProfileWallpaperMotif,
+  ProfileWallpaperParticle,
+  ProfileWallpaperRarity,
+  VALID_WALLPAPER_MOTIFS,
+  VALID_WALLPAPER_PARTICLES,
+  WALLPAPER_MOTIF_LABELS,
+  WALLPAPER_PARTICLE_LABELS,
+  WALLPAPER_RARITY_META,
+  buildWallpaperFromCustomTheme,
+  getAllWallpapers,
+} from '../game/wallpapers';
+import {
+  DEFAULT_STARS_CONFIG,
+  clampIdrPerStar,
+  clampStarsPrice,
+  formatStars,
+  resolveItemStarsPrice,
+  sanitizeStarsConfig,
+} from '../game/stars';
+import { ProfileWallpaperBackdrop } from './ProfileWallpaperBackdrop';
 import {
   BanRecord,
   CoGmRecord,
@@ -107,6 +143,7 @@ import {
   banPlayerByNinjaId,
   createRedeemCode,
   deleteCustomSkin,
+  deleteCustomWallpaper,
   deleteRedeemCode,
   executeWeeklySeasonReset,
   gmFindGuildForEdit,
@@ -118,22 +155,35 @@ import {
   revokeCoGm,
   revokeSpecialTitle,
   saveCustomSkin,
+  saveCustomWallpaper,
   subscribeAllQrisOrders,
   subscribeBans,
   subscribeCoGms,
   subscribeRedeemCodes,
   subscribeSpecialTitles,
   toggleCustomSkinActive,
+  toggleCustomWallpaperActive,
   unbanPlayer,
   updateGlobalEvents,
 } from '../services/economyService';
 
-type GmTab = 'events' | 'skins' | 'harga' | 'qris' | 'season' | 'ban' | 'titles' | 'cogm' | 'stats';
+type GmTab =
+  | 'events'
+  | 'skins'
+  | 'wallpapers'
+  | 'harga'
+  | 'qris'
+  | 'season'
+  | 'ban'
+  | 'titles'
+  | 'cogm'
+  | 'stats';
 
 interface GmPanelModalProps {
   open: boolean;
   eventsConfig: GlobalEventsConfig;
   customSkins: NinjaSkinDef[];
+  customWallpapers?: ProfileWallpaperDef[];
   isCoGmOnly?: boolean;
   actorUid?: string;
   onClose: () => void;
@@ -341,6 +391,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   open,
   eventsConfig,
   customSkins,
+  customWallpapers = [],
   isCoGmOnly = false,
   actorUid = '',
   onClose,
@@ -463,6 +514,19 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     eventsConfig.guildMission?.rewardGuildExp ?? 200
   );
 
+  // Weekly Mission (reset Friday 15:00 WIB) editor state (GM Utama only)
+  const initialWm = sanitizeWeeklyMissionConfig(
+    eventsConfig.weeklyMission ?? DEFAULT_WEEKLY_MISSION
+  );
+  const [wmEnabled, setWmEnabled] = useState<boolean>(initialWm.enabled);
+  const [wmTitle, setWmTitle] = useState<string>(initialWm.title);
+  const [wmType, setWmType] = useState<WeeklyMissionType>(initialWm.type);
+  const [wmTarget, setWmTarget] = useState<number>(initialWm.targetValue);
+  const [wmRewardExp, setWmRewardExp] = useState<number>(initialWm.rewardExp);
+  const [wmRewardSouls, setWmRewardSouls] = useState<number>(initialWm.rewardSouls);
+  const [wmItemType, setWmItemType] = useState<WeeklyMissionRewardItemType>(initialWm.rewardItemType);
+  const [wmItemId, setWmItemId] = useState<string>(initialWm.rewardItemId ?? '');
+
   // Pure AI Skin Generator state (no legacy Studio presets/dropdowns)
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
@@ -536,11 +600,54 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const [limDiscPrice, setLimDiscPrice] = useState<string>('');
   const [limEditing, setLimEditing] = useState<boolean>(false);
 
+  // Telegram Stars Pricing Editor state (Owner GM Utama Only)
+  const [starsEnabledDraft, setStarsEnabledDraft] = useState<boolean>(true);
+  const [starsRateDraft, setStarsRateDraft] = useState<string>('300');
+  const [starsEmoteDraft, setStarsEmoteDraft] = useState<Record<string, string>>({});
+  const [starsNickDraft, setStarsNickDraft] = useState<Record<string, string>>({});
+  const [starsWallpaperDraft, setStarsWallpaperDraft] = useState<Record<string, string>>({});
+  const [starsSkinDraft, setStarsSkinDraft] = useState<Record<string, string>>({});
+  const [starsBundleDraft, setStarsBundleDraft] = useState<Record<string, string>>({});
+
+  // Profile Wallpaper AI Studio state (Owner GM Utama Only)
+  const [wpPrompt, setWpPrompt] = useState<string>('');
+  const [wpGenerating, setWpGenerating] = useState<boolean>(false);
+  const [wpError, setWpError] = useState<string | null>(null);
+  const [wpDraft, setWpDraft] = useState<ProfileWallpaperDef | null>(null);
+
   useEffect(() => {
     if (!open) return;
     setPriceDrafts(eventsConfig.skinPricing ? { ...eventsConfig.skinPricing } : {});
     setBundlesDraft(getEffectiveBundles(eventsConfig.shopBundles, true));
-  }, [open, eventsConfig.skinPricing, eventsConfig.shopBundles]);
+    const sc = sanitizeStarsConfig(eventsConfig.starsConfig ?? DEFAULT_STARS_CONFIG);
+    setStarsEnabledDraft(sc.enabled);
+    setStarsRateDraft(String(sc.idrPerStar));
+    const emMap: Record<string, string> = {};
+    for (const [k, v] of Object.entries(sc.emotePrices)) emMap[k] = String(v);
+    setStarsEmoteDraft(emMap);
+    const nsMap: Record<string, string> = {};
+    for (const [k, v] of Object.entries(sc.nickStylePrices)) nsMap[k] = String(v);
+    setStarsNickDraft(nsMap);
+    const wpMap: Record<string, string> = {};
+    for (const [k, v] of Object.entries(sc.wallpaperPrices ?? {})) wpMap[k] = String(v);
+    setStarsWallpaperDraft(wpMap);
+    const skMap: Record<string, string> = {};
+    if (eventsConfig.skinPricing) {
+      for (const [k, v] of Object.entries(eventsConfig.skinPricing)) {
+        if (typeof v?.priceStars === 'number' && v.priceStars >= 1) {
+          skMap[k] = String(Math.floor(v.priceStars));
+        }
+      }
+    }
+    setStarsSkinDraft(skMap);
+    const bnMap: Record<string, string> = {};
+    for (const b of getEffectiveBundles(eventsConfig.shopBundles, true)) {
+      if (typeof b.priceStars === 'number' && b.priceStars >= 1) {
+        bnMap[b.id] = String(Math.floor(b.priceStars));
+      }
+    }
+    setStarsBundleDraft(bnMap);
+  }, [open, eventsConfig.skinPricing, eventsConfig.shopBundles, eventsConfig.starsConfig]);
 
   useEffect(() => {
     if (isCoGmOnly) {
@@ -821,6 +928,51 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     }
   };
 
+  const handleSaveWeeklyMission = async () => {
+    if (isCoGmOnly) return;
+    setBusy(true);
+    try {
+      const nextWm = sanitizeWeeklyMissionConfig({
+        enabled: wmEnabled,
+        title: wmTitle,
+        type: wmType,
+        targetValue: wmTarget,
+        rewardExp: wmRewardExp,
+        rewardSouls: wmRewardSouls,
+        rewardItemType: wmItemType,
+        rewardItemId: wmItemType === 'none' ? null : wmItemId || null,
+      });
+      await updateGlobalEvents({
+        ...eventsConfig,
+        weeklyMission: nextWm,
+      });
+      setWmTitle(nextWm.title);
+      setWmTarget(nextWm.targetValue);
+      setWmRewardExp(nextWm.rewardExp);
+      setWmRewardSouls(nextWm.rewardSouls);
+      setWmItemType(nextWm.rewardItemType);
+      setWmItemId(nextWm.rewardItemId ?? '');
+      flash(
+        'ok',
+        nextWm.enabled
+          ? `Misi Mingguan "${nextWm.title}" disimpan! (Update tiap Jumat 15:00 WIB)`
+          : 'Misi Mingguan dinonaktifkan.'
+      );
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : '';
+      if (/permission|insufficient/i.test(raw)) {
+        flash(
+          'err',
+          'Izin Firestore ditolak (missing permission). Pastikan firestore.rules terbaru yang sudah berisi weeklyMission sudah di-Publish di Firebase Console.'
+        );
+      } else {
+        flash('err', raw || 'Gagal menyimpan Misi Mingguan.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleGenerateAiSkin = async (customPrompt?: string) => {
     const promptText = (customPrompt ?? aiPrompt).trim();
     if (promptText.length < 3) {
@@ -909,13 +1061,96 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Gagal reset musim.';
       if (/permission|insufficient/i.test(msg)) {
+        const stageMatch = msg.match(/^\[([^\]]+)\]/);
+        const stageHint = stageMatch ? ` (${stageMatch[1]})` : '';
         flash(
           'err',
-          'Izin Firestore ditolak. Pastikan login memakai email GM Utama (Gmail) & firestore.rules terbaru sudah di-Publish di Firebase Console.'
+          `Izin Firestore ditolak${stageHint}. Pastikan login memakai email GM Utama (Gmail) & firestore.rules terbaru sudah di-Publish di Firebase Console.`
         );
       } else {
         flash('err', msg);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerateAiWallpaper = async (customPrompt?: string) => {
+    const promptText = (customPrompt ?? wpPrompt).trim();
+    if (promptText.length < 3) {
+      setWpError('Tulis deskripsi wallpaper minimal 3 karakter dulu ya.');
+      return;
+    }
+    setWpError(null);
+    setWpGenerating(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setWpError('Sesi login GM Utama belum aktif. Silakan login ulang.');
+        return;
+      }
+      const res = await fetch('/api/generate-wallpaper', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ prompt: promptText }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        wallpaper?: ProfileWallpaperDef;
+        error?: string;
+      };
+      if (!res.ok || !data.wallpaper) {
+        setWpError(data.error || 'Gagal membuat wallpaper dengan AI.');
+        return;
+      }
+      setWpDraft({ ...data.wallpaper, isCustom: true, active: true });
+      flash('ok', `Wallpaper "${data.wallpaper.name}" siap dicek! Atur harga/Soul lalu simpan.`);
+    } catch {
+      setWpError('Tidak dapat terhubung ke server AI. Pastikan server berjalan lalu coba lagi.');
+    } finally {
+      setWpGenerating(false);
+    }
+  };
+
+  const handleConvertThemeToWallpaper = (theme: CustomThemeBlueprint) => {
+    const converted = buildWallpaperFromCustomTheme(theme);
+    setWpDraft({ ...converted, isCustom: true, active: true });
+    setWpError(null);
+    setTab('wallpapers');
+    flash('ok', `Tema "${theme.title}" diubah jadi draft wallpaper profil! Cek & simpan di tab Wallpaper.`);
+  };
+
+  const handleSaveWallpaperDraft = async (publishToShop: boolean) => {
+    if (!wpDraft) return;
+    if (!wpDraft.name.trim()) {
+      flash('err', 'Isi nama wallpaper terlebih dahulu.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const saved = await saveCustomWallpaper({
+        ...wpDraft,
+        active: publishToShop,
+        isCustom: true,
+      });
+      setWpDraft(null);
+      setWpPrompt('');
+      flash(
+        'ok',
+        publishToShop
+          ? `Wallpaper "${saved.name}" dirilis ke Toko!`
+          : `Wallpaper "${saved.name}" disimpan ke Gudang.`
+      );
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Gagal menyimpan wallpaper.';
+      flash(
+        'err',
+        /permission|insufficient/i.test(msg)
+          ? 'Izin Firestore ditolak. Pastikan firestore.rules terbaru (yang sudah berisi custom_wallpapers) sudah di-Publish di Firebase Console.'
+          : msg
+      );
     } finally {
       setBusy(false);
     }
@@ -930,6 +1165,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   }> = [
     { id: 'events', label: 'Event', icon: <Zap className="h-3.5 w-3.5" /> },
     { id: 'skins', label: 'AI Skin', icon: <Wand2 className="h-3.5 w-3.5" />, ownerOnly: true },
+    { id: 'wallpapers', label: 'Wallpaper', icon: <ImageIcon className="h-3.5 w-3.5" />, ownerOnly: true },
     { id: 'harga', label: 'Harga', icon: <Tag className="h-3.5 w-3.5" />, ownerOnly: true },
     {
       id: 'qris',
@@ -999,7 +1235,7 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
         {/* Navigation Tabs */}
         <div
           className={`grid shrink-0 gap-1 border-b border-white/10 bg-[#120820] p-1.5 ${
-            isCoGmOnly ? 'grid-cols-3' : 'grid-cols-5 sm:grid-cols-9'
+            isCoGmOnly ? 'grid-cols-3' : 'grid-cols-5'
           }`}
         >
           {tabs.map((t) => (
@@ -1322,6 +1558,16 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                             </span>
                           </div>
                           <LiveThemePreviewCanvas theme={eventsConfig.seasonalEvent.customTheme} />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleConvertThemeToWallpaper(eventsConfig.seasonalEvent!.customTheme!)
+                            }
+                            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/45 bg-cyan-500/15 py-1.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                          >
+                            <ImageIcon className="h-3 w-3" />
+                            Jadikan Wallpaper Profil
+                          </button>
                         </div>
                       )}
 
@@ -1365,20 +1611,29 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                           />
                           Munculkan item {themeDraft.pickupEnabled ? `${getPickupBadgeSymbol(themeDraft.pickupShape)} ${themeDraft.tokenName}` : ''} di pohon
                         </label>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleActivateAiTheme(themeDraft)}
-                            className="flex-1 rounded-lg bg-emerald-500 py-1.5 text-xs font-bold text-[#092017] hover:bg-emerald-400"
+                            className="flex-1 rounded-lg bg-emerald-500 py-1.5 text-xs font-bold text-[#092017] hover:bg-emerald-400 cursor-pointer"
                           >
                             Aktifkan Tema Ini
                           </button>
                           <button
                             type="button"
                             disabled={busy}
+                            onClick={() => handleConvertThemeToWallpaper(themeDraft)}
+                            className="flex items-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                          >
+                            <ImageIcon className="h-3 w-3" />
+                            Jadikan Wallpaper
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
                             onClick={() => setThemeDraft(null)}
-                            className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/80"
+                            className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/80 cursor-pointer"
                           >
                             Buang
                           </button>
@@ -1528,6 +1783,193 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Weekly Mission Editor (Owner / GM Utama only) */}
+              {!isCoGmOnly && (() => {
+                const selectableSkins = getAllSkins(false, false).filter(
+                  (s) => s.id !== 'default' && !s.gmOnly
+                );
+                const selectableWallpapers = getAllWallpapers(false, false).filter(
+                  (w) => w.id !== 'default' && !w.gmOnly
+                );
+                const selectableNicks = NICK_STYLES.filter((n) => n.id !== 'default');
+                const selectableEmotes = EMOTES.filter((em) => em.id !== 'wave');
+                return (
+                  <div className="rounded-xl border border-emerald-400/35 bg-[#112622] p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-pixel text-[9px] text-emerald-300">
+                        MISI MINGGUAN (JUMAT 15:00 WIB)
+                      </span>
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[10px] font-bold text-emerald-100">
+                        <input
+                          type="checkbox"
+                          checked={wmEnabled}
+                          onChange={(e) => setWmEnabled(e.target.checked)}
+                        />
+                        {wmEnabled ? 'AKTIF' : 'OFF'}
+                      </label>
+                    </div>
+                    <p className="text-[10px] text-emerald-100/80">
+                      Tampil di tab <strong>MISI</strong> (paling ujung) pada menu Event & otomatis reset tiap Jumat pukul 15:00 WIB.
+                    </p>
+                    <input
+                      value={wmTitle}
+                      onChange={(e) => setWmTitle(e.target.value)}
+                      maxLength={48}
+                      placeholder="Judul misi (kosong = otomatis)..."
+                      className="w-full rounded-lg border border-white/15 bg-[#0c1a17] px-2.5 py-1.5 text-xs"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                      <label className="space-y-0.5">
+                        <span className="text-emerald-200/80">Jenis Misi</span>
+                        <select
+                          value={wmType}
+                          onChange={(e) => {
+                            const nextType = e.target.value as WeeklyMissionType;
+                            setWmType(nextType);
+                            setWmTarget(
+                              nextType === 'total_meters'
+                                ? 10000
+                                : nextType === 'ranked_win_streak'
+                                  ? 3
+                                  : 22
+                            );
+                          }}
+                          className="w-full rounded-lg border border-white/15 bg-[#0c1a17] px-2 py-1.5 text-xs text-white"
+                        >
+                          {(['total_meters', 'ranked_win_streak', 'rush_target_time'] as WeeklyMissionType[]).map(
+                            (t) => (
+                              <option key={t} value={t}>
+                                {WEEKLY_MISSION_TYPE_LABELS[t]}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-emerald-200/80">
+                          {wmType === 'total_meters'
+                            ? 'Target Meter'
+                            : wmType === 'ranked_win_streak'
+                              ? 'Target Win Streak'
+                              : 'Target Maks Detik'}
+                        </span>
+                        <input
+                          type="number"
+                          min={wmType === 'total_meters' ? 100 : wmType === 'ranked_win_streak' ? 1 : 5}
+                          max={wmType === 'total_meters' ? 500000 : wmType === 'ranked_win_streak' ? 50 : 120}
+                          step={wmType === 'total_meters' ? 100 : 1}
+                          value={wmTarget}
+                          onChange={(e) => setWmTarget(Number(e.target.value) || 0)}
+                          className="w-full rounded-lg border border-white/15 bg-[#0c1a17] px-2 py-1.5 text-xs"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                      <label className="space-y-0.5">
+                        <span className="text-emerald-200/80">
+                          Hadiah EXP (0–{WEEKLY_MISSION_MAX_EXP})
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={WEEKLY_MISSION_MAX_EXP}
+                          step={50}
+                          value={wmRewardExp}
+                          onChange={(e) => setWmRewardExp(Number(e.target.value) || 0)}
+                          className="w-full rounded-lg border border-white/15 bg-[#0c1a17] px-2 py-1 text-xs"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-emerald-200/80">Hadiah Soul 👻</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={10000}
+                          step={5}
+                          value={wmRewardSouls}
+                          onChange={(e) => setWmRewardSouls(Number(e.target.value) || 0)}
+                          className="w-full rounded-lg border border-white/15 bg-[#0c1a17] px-2 py-1 text-xs"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                      <label className="space-y-0.5">
+                        <span className="text-emerald-200/80">Bonus Item (Opsional)</span>
+                        <select
+                          value={wmItemType}
+                          onChange={(e) => {
+                            const nextItemType = e.target.value as WeeklyMissionRewardItemType;
+                            setWmItemType(nextItemType);
+                            if (nextItemType === 'skin') {
+                              setWmItemId(selectableSkins[0]?.id ?? '');
+                            } else if (nextItemType === 'wallpaper') {
+                              setWmItemId(selectableWallpapers[0]?.id ?? '');
+                            } else if (nextItemType === 'nick_style') {
+                              setWmItemId(selectableNicks[0]?.id ?? '');
+                            } else if (nextItemType === 'emote') {
+                              setWmItemId(selectableEmotes[0]?.id ?? '');
+                            } else {
+                              setWmItemId('');
+                            }
+                          }}
+                          className="w-full rounded-lg border border-white/15 bg-[#0c1a17] px-2 py-1.5 text-xs text-white"
+                        >
+                          {(
+                            ['none', 'skin', 'wallpaper', 'nick_style', 'emote'] as WeeklyMissionRewardItemType[]
+                          ).map((it) => (
+                            <option key={it} value={it}>
+                              {WEEKLY_MISSION_REWARD_ITEM_LABELS[it]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {wmItemType !== 'none' && (
+                        <label className="space-y-0.5">
+                          <span className="text-emerald-200/80">Pilih Item Hadiah</span>
+                          <select
+                            value={wmItemId}
+                            onChange={(e) => setWmItemId(e.target.value)}
+                            className="w-full rounded-lg border border-white/15 bg-[#0c1a17] px-2 py-1.5 text-xs text-white"
+                          >
+                            {wmItemType === 'skin' &&
+                              selectableSkins.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            {wmItemType === 'wallpaper' &&
+                              selectableWallpapers.map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.name}
+                                </option>
+                              ))}
+                            {wmItemType === 'nick_style' &&
+                              selectableNicks.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.name}
+                                </option>
+                              ))}
+                            {wmItemType === 'emote' &&
+                              selectableEmotes.map((em) => (
+                                <option key={em.id} value={em.id}>
+                                  {em.shortLabel}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                    <button
+                      disabled={busy}
+                      onClick={() => void handleSaveWeeklyMission()}
+                      className="w-full rounded-lg bg-emerald-500 py-1.5 font-bold text-[#082119] hover:bg-emerald-400"
+                    >
+                      Simpan Misi Mingguan
+                    </button>
+                  </div>
+                );
+              })()}
 
               <div className="rounded-xl border border-purple-400/30 bg-[#221138] p-3 space-y-2">
                 <span className="font-pixel text-[9px] text-purple-300">BANNER SIARAN LOBI</span>
@@ -2185,6 +2627,430 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
             </div>
           )}
 
+          {/* TAB 2A: PROFILE WALLPAPER STUDIO & AI GENERATOR (Owner GM Utama Only) */}
+          {tab === 'wallpapers' && !isCoGmOnly && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-cyan-400/40 bg-gradient-to-br from-[#0e2230] via-[#1a1330] to-[#120920] p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-cyan-200 font-bold text-xs">
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    AI Wallpaper Profil Generator
+                  </div>
+                  <span className="text-[9px] text-cyan-200/75">Khusus Kotak 1 Profil</span>
+                </div>
+                <p className="text-[10px] leading-relaxed text-cyan-100/75">
+                  Tulis suasana yang kamu mau — AI akan merancang gradasi langit, motif pixel, dan partikel ringan yang mulus di HP. Bisa juga langsung klik <strong>Jadikan Wallpaper</strong> di menu <strong>AI Tema</strong>!
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Malam bunga sakura dan bulan biru lembut',
+                    'Kuil bambu mistis penuh kunang-kunang hijau',
+                    'Gunung es salju aurora ungu tenang',
+                    'Istana senja emas dengan bara api',
+                  ].map((idea) => (
+                    <button
+                      key={idea}
+                      type="button"
+                      onClick={() => setWpPrompt(idea)}
+                      className="rounded border border-white/15 bg-white/5 px-2 py-1 text-[9px] text-cyan-100/85 hover:bg-white/10 cursor-pointer"
+                    >
+                      {idea}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={2}
+                  value={wpPrompt}
+                  onChange={(e) => setWpPrompt(e.target.value)}
+                  placeholder="Contoh: hutan roh biru neon dengan gerbang torii dan kabut lembut..."
+                  className="w-full rounded-lg border border-white/15 bg-[#0c0716] px-2.5 py-2 text-xs text-white placeholder:text-white/35"
+                />
+                <button
+                  type="button"
+                  disabled={wpGenerating || busy}
+                  onClick={() => void handleGenerateAiWallpaper()}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-indigo-500 py-2 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer"
+                >
+                  {wpGenerating ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Merancang Wallpaper AI...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Buat Wallpaper dengan AI
+                    </>
+                  )}
+                </button>
+                {wpError && (
+                  <p className="rounded-lg border border-rose-400/40 bg-rose-950/60 px-2.5 py-1.5 text-[10px] text-rose-200">
+                    {wpError}
+                  </p>
+                )}
+
+                {wpDraft && (
+                  <div className="space-y-2.5 rounded-xl border border-[#ffd43b]/45 bg-[#120d22] p-2.5">
+                    <div
+                      className="relative flex h-[86px] w-full items-center gap-3 overflow-hidden rounded-lg border px-3"
+                      style={{ borderColor: `${wpDraft.borderColor}88` }}
+                    >
+                      <ProfileWallpaperBackdrop wallpaper={wpDraft} />
+                      <div className="relative z-10 flex w-full items-center gap-3">
+                        <div className="h-12 w-12 shrink-0 rounded-md border border-white/25 bg-[#140b24]/70" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-pixel text-[10px] text-[#fff9db]">
+                            Shinobi Kamu
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5 text-[9px] text-white/80">
+                            <span
+                              className="rounded px-1.5 py-0.5 font-bold"
+                              style={{
+                                backgroundColor: `${wpDraft.rarityColor}26`,
+                                color: wpDraft.rarityColor,
+                              }}
+                            >
+                              {wpDraft.rarityLabel}
+                            </span>
+                            <span>{wpDraft.name}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-0.5 text-[9px] text-[#cbb6e2]">
+                        <span>Nama Wallpaper</span>
+                        <input
+                          value={wpDraft.name}
+                          onChange={(e) =>
+                            setWpDraft({ ...wpDraft, name: e.target.value.slice(0, 32) })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#0c0716] px-2 py-1 text-xs text-white"
+                        />
+                      </label>
+                      <label className="space-y-0.5 text-[9px] text-[#cbb6e2]">
+                        <span>Kelangkaan</span>
+                        <select
+                          value={wpDraft.rarity}
+                          onChange={(e) => {
+                            const rarity = e.target.value as ProfileWallpaperRarity;
+                            const meta = WALLPAPER_RARITY_META[rarity];
+                            setWpDraft({
+                              ...wpDraft,
+                              rarity,
+                              rarityLabel: meta.label,
+                              rarityColor: meta.color,
+                            });
+                          }}
+                          className="w-full rounded border border-white/15 bg-[#0c0716] px-2 py-1 text-xs text-white"
+                        >
+                          <option value="common">Umum</option>
+                          <option value="rare">Langka</option>
+                          <option value="epic">Epik</option>
+                          <option value="legendary">Legendaris</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <input
+                      value={wpDraft.description}
+                      onChange={(e) =>
+                        setWpDraft({ ...wpDraft, description: e.target.value.slice(0, 120) })
+                      }
+                      placeholder="Deskripsi singkat..."
+                      className="w-full rounded border border-white/15 bg-[#0c0716] px-2 py-1 text-[11px] text-white"
+                    />
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="space-y-0.5 text-[9px] text-[#cbb6e2]">
+                        <span>Mata Uang</span>
+                        <select
+                          value={wpDraft.currency}
+                          onChange={(e) => {
+                            const currency = e.target.value as ProfileWallpaperCurrency;
+                            setWpDraft({
+                              ...wpDraft,
+                              currency,
+                              price: currency === 'free' ? 0 : currency === 'souls' ? 100 : 15000,
+                            });
+                          }}
+                          className="w-full rounded border border-white/15 bg-[#0c0716] px-1.5 py-1 text-[11px] text-white"
+                        >
+                          <option value="idr">QRIS / Stars</option>
+                          <option value="souls">Soul</option>
+                          <option value="free">Gratis</option>
+                        </select>
+                      </label>
+                      <label className="space-y-0.5 text-[9px] text-[#cbb6e2]">
+                        <span>{wpDraft.currency === 'souls' ? 'Harga Soul' : 'Harga Rp'}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={wpDraft.currency === 'free'}
+                          value={wpDraft.price}
+                          onChange={(e) =>
+                            setWpDraft({
+                              ...wpDraft,
+                              price: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#0c0716] px-2 py-1 text-[11px] text-white disabled:opacity-45"
+                        />
+                      </label>
+                      <label className="space-y-0.5 text-[9px] text-[#ffd43b]">
+                        <span>Stars (Opsional)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          disabled={wpDraft.currency !== 'idr'}
+                          value={wpDraft.priceStars ?? ''}
+                          onChange={(e) =>
+                            setWpDraft({
+                              ...wpDraft,
+                              priceStars: clampStarsPrice(e.target.value),
+                            })
+                          }
+                          placeholder="Auto"
+                          className="w-full rounded border border-white/15 bg-[#0c0716] px-2 py-1 text-[11px] text-[#ffd43b] disabled:opacity-45"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="space-y-0.5 text-[9px] text-[#cbb6e2]">
+                        <span>Motif</span>
+                        <select
+                          value={wpDraft.motif}
+                          onChange={(e) =>
+                            setWpDraft({
+                              ...wpDraft,
+                              motif: e.target.value as ProfileWallpaperMotif,
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#0c0716] px-1.5 py-1 text-[10px] text-white"
+                        >
+                          {VALID_WALLPAPER_MOTIFS.map((m) => (
+                            <option key={m} value={m}>
+                              {WALLPAPER_MOTIF_LABELS[m]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-0.5 text-[9px] text-[#cbb6e2]">
+                        <span>Partikel</span>
+                        <select
+                          value={wpDraft.particle}
+                          onChange={(e) =>
+                            setWpDraft({
+                              ...wpDraft,
+                              particle: e.target.value as ProfileWallpaperParticle,
+                            })
+                          }
+                          className="w-full rounded border border-white/15 bg-[#0c0716] px-1.5 py-1 text-[10px] text-white"
+                        >
+                          {VALID_WALLPAPER_PARTICLES.map((p) => (
+                            <option key={p} value={p}>
+                              {WALLPAPER_PARTICLE_LABELS[p]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-0.5 text-[9px] text-[#cbb6e2]">
+                        <span>Gelap Teks ({Math.round(wpDraft.scrimOpacity * 100)}%)</span>
+                        <input
+                          type="range"
+                          min={0.25}
+                          max={0.72}
+                          step={0.02}
+                          value={wpDraft.scrimOpacity}
+                          onChange={(e) =>
+                            setWpDraft({
+                              ...wpDraft,
+                              scrimOpacity: Number(e.target.value),
+                            })
+                          }
+                          className="mt-1.5 w-full accent-cyan-400"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSaveWallpaperDraft(true)}
+                        className="flex-1 rounded-lg bg-emerald-500 py-1.5 text-xs font-bold text-[#092017] hover:bg-emerald-400 cursor-pointer"
+                      >
+                        Rilis ke Toko
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSaveWallpaperDraft(false)}
+                        className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 cursor-pointer"
+                      >
+                        Simpan Gudang
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setWpDraft(null)}
+                        className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-[11px] font-bold text-white/80 cursor-pointer"
+                      >
+                        Buang
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* GM-Exclusive Luxury Wallpaper */}
+              {PROFILE_WALLPAPERS.filter((w) => w.gmOnly).map((gmWp) => (
+                <div
+                  key={gmWp.id}
+                  className="rounded-xl border border-[#ffd43b]/55 bg-gradient-to-br from-[#2a173d] via-[#1c0f2b] to-[#2e1a12] p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-bold text-[#ffd43b]">
+                      👑 Wallpaper Mewah Khusus GM Utama
+                    </span>
+                    <span className="rounded bg-[#ffd43b]/20 px-1.5 py-0.5 text-[8px] font-bold text-[#fff3bf]">
+                      TAK TERJUAL
+                    </span>
+                  </div>
+                  <div
+                    className="relative flex h-[76px] w-full items-center gap-3 overflow-hidden rounded-lg border px-3"
+                    style={{ borderColor: `${gmWp.borderColor}aa` }}
+                  >
+                    <ProfileWallpaperBackdrop wallpaper={gmWp} />
+                    <div className="relative z-10 flex items-center gap-2.5">
+                      <div className="h-11 w-11 shrink-0 rounded-md border border-[#ffd43b]/50 bg-[#12081f]/75" />
+                      <div>
+                        <div className="font-pixel text-[10px] text-[#fff3bf]">{gmWp.name}</div>
+                        <div className="mt-0.5 text-[10px] text-[#f3e5ab]">
+                          Otomatis terbuka di tab <strong>WALL</strong> Shop khusus akun GM Utama.
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              {/* 5 Built-in Featured Wallpapers */}
+              <div className="rounded-xl border border-white/10 bg-[#180d28] p-3 space-y-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-bold text-[#fff3bf]">
+                    5 Wallpaper Pemain (2 Soul · 3 QRIS/Stars)
+                  </span>
+                  <span className="text-[#b8a5cc]">Harga Stars atur di tab Harga</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {PROFILE_WALLPAPERS.filter((w) => w.id !== 'default' && !w.gmOnly).map((wp) => (
+                    <div
+                      key={wp.id}
+                      className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#221238] p-2"
+                    >
+                      <div
+                        className="relative h-11 w-16 shrink-0 overflow-hidden rounded border"
+                        style={{ borderColor: `${wp.borderColor}88` }}
+                      >
+                        <ProfileWallpaperBackdrop wallpaper={wp} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11px] font-bold text-[#fff9db]">{wp.name}</div>
+                        <div className="text-[10px] text-[#cbb6e2]">
+                          {wp.currency === 'souls' ? `👻 ${wp.price} Soul` : formatRupiah(wp.price)}
+                          {wp.rarity === 'legendary' ? ' · ✨ Kilau' : ''}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Custom / AI Wallpapers List */}
+              {customWallpapers.length > 0 && (
+                <div className="space-y-2 rounded-xl border border-white/10 bg-[#180d28] p-3">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-bold text-[#e5dbff]">
+                      Wallpaper Buatan GM &amp; AI ({customWallpapers.length})
+                    </span>
+                    <span className="text-[#b8a5cc]">
+                      {customWallpapers.filter((w) => w.active === false).length} gudang ·{' '}
+                      {customWallpapers.filter((w) => w.active !== false).length} di toko
+                    </span>
+                  </div>
+                  {customWallpapers.map((cw) => (
+                    <div
+                      key={cw.id}
+                      className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#221238] p-2"
+                    >
+                      <div
+                        className="relative h-10 w-14 shrink-0 overflow-hidden rounded border"
+                        style={{ borderColor: `${cw.borderColor}88` }}
+                      >
+                        <ProfileWallpaperBackdrop wallpaper={cw} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[11px] font-bold text-[#fff9db]">
+                            {cw.name}
+                          </span>
+                          <span
+                            className={`rounded px-1 text-[8px] font-bold ${
+                              cw.active !== false
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-amber-500/20 text-amber-200'
+                            }`}
+                          >
+                            {cw.active !== false ? 'TOKO' : 'GUDANG'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#b8a5cc]">
+                          {cw.currency === 'free'
+                            ? 'Gratis'
+                            : cw.currency === 'souls'
+                              ? `👻 ${cw.price} Soul`
+                              : formatRupiah(cw.price)}
+                          {cw.currency === 'idr' && cw.priceStars ? ` · ${cw.priceStars} ⭐` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setWpDraft({ ...cw })}
+                        className="rounded-md border border-cyan-400/35 px-2 py-1 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/15 cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void toggleCustomWallpaperActive(cw.id, cw.active === false)
+                        }
+                        className={`rounded-md border px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                          cw.active !== false
+                            ? 'border-white/20 text-[#ffd8a8] hover:bg-white/10'
+                            : 'border-emerald-400/50 bg-emerald-700/60 text-white hover:bg-emerald-600'
+                        }`}
+                      >
+                        {cw.active !== false ? 'Gudang' : 'Rilis'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteCustomWallpaper(cw.id)}
+                        className="rounded-md bg-red-950/70 p-1.5 text-red-300 cursor-pointer"
+                        aria-label="Hapus wallpaper"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* TAB 2B: DYNAMIC PRICING, DISCOUNTS & BUNDLES (Owner GM Utama Only) */}
           {tab === 'harga' && !isCoGmOnly && (() => {
             const editableSkins = getAllSkins(true, false).filter(
@@ -2297,8 +3163,350 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
               await saveAllPricing(nextPricing);
               resetLimForm();
             };
+            const handleSaveStarsSettings = async () => {
+              setBusy(true);
+              try {
+                const emotePrices: Record<string, number> = {};
+                for (const [k, v] of Object.entries(starsEmoteDraft)) {
+                  const clamped = clampStarsPrice(v);
+                  if (clamped !== null) emotePrices[k] = clamped;
+                }
+                const nickStylePrices: Record<string, number> = {};
+                for (const [k, v] of Object.entries(starsNickDraft)) {
+                  const clamped = clampStarsPrice(v);
+                  if (clamped !== null) nickStylePrices[k] = clamped;
+                }
+                const wallpaperPrices: Record<string, number> = {};
+                for (const [k, v] of Object.entries(starsWallpaperDraft)) {
+                  const clamped = clampStarsPrice(v);
+                  if (clamped !== null) wallpaperPrices[k] = clamped;
+                }
+                const nextStarsConfig = sanitizeStarsConfig({
+                  enabled: starsEnabledDraft,
+                  idrPerStar: clampIdrPerStar(starsRateDraft),
+                  emotePrices,
+                  nickStylePrices,
+                  wallpaperPrices,
+                });
+
+                // Merge optional per-skin priceStars into skinPricing without wiping existing fields
+                const nextPricing: Record<string, SkinPriceOverride> = {
+                  ...(eventsConfig.skinPricing || {}),
+                };
+                for (const skin of qrisEligibleSkins) {
+                  const clamped = clampStarsPrice(starsSkinDraft[skin.id]);
+                  const prev = nextPricing[skin.id] || {};
+                  if (clamped !== null) {
+                    nextPricing[skin.id] = { ...prev, priceStars: clamped };
+                  } else if ('priceStars' in prev) {
+                    const rest = { ...prev };
+                    delete rest.priceStars;
+                    nextPricing[skin.id] = rest;
+                  }
+                }
+
+                // Merge optional per-bundle priceStars into shopBundles
+                const nextBundles = bundlesDraft.map((b) => {
+                  const clamped = clampStarsPrice(starsBundleDraft[b.id]);
+                  if (clamped !== null) {
+                    return { ...b, priceStars: clamped };
+                  }
+                  const rest = { ...b };
+                  delete rest.priceStars;
+                  return rest;
+                });
+
+                await updateGlobalEvents({
+                  ...eventsConfig,
+                  starsConfig: nextStarsConfig,
+                  skinPricing: Object.keys(nextPricing).length > 0 ? nextPricing : null,
+                  shopBundles: nextBundles,
+                });
+                setBundlesDraft(nextBundles);
+                flash('ok', 'Pengaturan & harga Telegram Stars berhasil disimpan!');
+              } catch (e) {
+                const raw = e instanceof Error ? e.message : '';
+                const isPerm = /permission|insufficient|ditolak/i.test(raw);
+                flash(
+                  'err',
+                  isPerm
+                    ? 'Izin Firestore ditolak (missing permission). Pastikan isi file firestore.rules terbaru (yang sudah berisi starsConfig & stars_orders) sudah disalin dan di-Publish di Firebase Console → Firestore → Rules, lalu coba simpan lagi.'
+                    : raw || 'Gagal menyimpan pengaturan Stars. Pastikan firestore.rules terbaru sudah di-Publish.'
+                );
+              } finally {
+                setBusy(false);
+              }
+            };
+            const previewRate = clampIdrPerStar(starsRateDraft);
+            const paidEmotes = EMOTES.filter((e) => e.priceIdr > 0);
+            const paidNickStyles = NICK_STYLES.filter((n) => n.currency === 'idr' && n.price > 0);
+            const paidWallpapers = getAllWallpapers(true).filter(
+              (w) => w.currency === 'idr' && w.price > 0
+            );
+            const previewStarsCfg = sanitizeStarsConfig({
+              enabled: starsEnabledDraft,
+              idrPerStar: previewRate,
+              emotePrices: Object.fromEntries(
+                Object.entries(starsEmoteDraft)
+                  .map(([k, v]) => [k, clampStarsPrice(v)])
+                  .filter((entry): entry is [string, number] => entry[1] !== null)
+              ),
+              nickStylePrices: Object.fromEntries(
+                Object.entries(starsNickDraft)
+                  .map(([k, v]) => [k, clampStarsPrice(v)])
+                  .filter((entry): entry is [string, number] => entry[1] !== null)
+              ),
+              wallpaperPrices: Object.fromEntries(
+                Object.entries(starsWallpaperDraft)
+                  .map(([k, v]) => [k, clampStarsPrice(v)])
+                  .filter((entry): entry is [string, number] => entry[1] !== null)
+              ),
+            });
             return (
               <div className="space-y-4">
+                {/* Section -1: Telegram Stars (Mini App Instant Payment & Pricing) */}
+                <div className="rounded-xl border border-[#ffd43b]/60 bg-gradient-to-br from-[#342310] via-[#241438] to-[#1a1026] p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Star className="h-3.5 w-3.5 text-[#ffd43b] fill-[#ffd43b]" />
+                      <span className="font-pixel text-[9px] text-[#fff3bf]">
+                        TELEGRAM STARS (MINI APP)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStarsEnabledDraft((v) => !v)}
+                      className={`rounded-md px-2.5 py-1 font-pixel text-[8px] cursor-pointer ${
+                        starsEnabledDraft
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-red-900/80 text-red-200'
+                      }`}
+                    >
+                      {starsEnabledDraft ? 'STARS ON' : 'STARS OFF'}
+                    </button>
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-[#f3e5ab]">
+                    Pemain di Telegram Mini App otomatis mendapat 2 pilihan: <strong>Stars</strong>{' '}
+                    (instan, tanpa ACC manual) atau <strong>QRIS</strong>. Kosongkan kolom harga
+                    Stars di bawah bila ingin pakai hitungan otomatis dari kurs.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#ffd43b]/30 bg-[#140b24]/90 px-3 py-2">
+                    <span className="text-[10px] font-bold text-[#ffd43b]">Kurs Otomatis: 1 ⭐ = Rp</span>
+                    <input
+                      type="number"
+                      min={50}
+                      max={5000}
+                      step={50}
+                      value={starsRateDraft}
+                      onChange={(e) => setStarsRateDraft(e.target.value)}
+                      className="w-24 rounded border border-white/20 bg-[#0d0717] px-2 py-1 text-xs font-bold text-[#fff3bf]"
+                    />
+                    <span className="text-[10px] text-[#cbb6e2]">
+                      (contoh Rp 15.000 → <strong>{Math.ceil(15000 / previewRate)} ⭐</strong>)
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {/* Override Emote */}
+                    <div className="space-y-1 rounded-lg border border-white/10 bg-[#140b24]/80 p-2">
+                      <div className="text-[9px] font-bold text-[#ffd43b]">HARGA STARS · EMOTE</div>
+                      {paidEmotes.map((em) => {
+                        const autoVal = resolveItemStarsPrice({
+                          itemType: 'emote',
+                          itemId: em.id,
+                          priceIdr: em.priceIdr,
+                          starsConfig: previewStarsCfg,
+                        });
+                        return (
+                          <div key={em.id} className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="truncate text-[#e9d8fd]">
+                              {em.icon} {em.shortLabel}{' '}
+                              <span className="text-[#9e8bb8]">({formatRupiah(em.priceIdr)})</span>
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100000}
+                              value={starsEmoteDraft[em.id] ?? ''}
+                              onChange={(e) =>
+                                setStarsEmoteDraft((prev) => ({ ...prev, [em.id]: e.target.value }))
+                              }
+                              placeholder={`${autoVal} ⭐`}
+                              className="w-20 rounded border border-white/15 bg-[#0d0717] px-1.5 py-1 text-right text-[10px] text-[#ffd43b]"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Override Gaya Nick */}
+                    <div className="space-y-1 rounded-lg border border-white/10 bg-[#140b24]/80 p-2">
+                      <div className="text-[9px] font-bold text-[#ffd43b]">HARGA STARS · GAYA NICK</div>
+                      {paidNickStyles.map((st) => {
+                        const autoVal = resolveItemStarsPrice({
+                          itemType: 'nick_style',
+                          itemId: st.id,
+                          priceIdr: st.price,
+                          starsConfig: previewStarsCfg,
+                        });
+                        return (
+                          <div key={st.id} className="flex items-center justify-between gap-2 text-[10px]">
+                            <span className="truncate text-[#e9d8fd]">
+                              {st.name}{' '}
+                              <span className="text-[#9e8bb8]">({formatRupiah(st.price)})</span>
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={100000}
+                              value={starsNickDraft[st.id] ?? ''}
+                              onChange={(e) =>
+                                setStarsNickDraft((prev) => ({ ...prev, [st.id]: e.target.value }))
+                              }
+                              placeholder={`${autoVal} ⭐`}
+                              className="w-20 rounded border border-white/15 bg-[#0d0717] px-1.5 py-1 text-right text-[10px] text-[#ffd43b]"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Override Wallpaper Profil */}
+                  {paidWallpapers.length > 0 && (
+                    <div className="space-y-1 rounded-lg border border-cyan-400/25 bg-[#101c28]/85 p-2">
+                      <div className="text-[9px] font-bold text-[#66d9e8]">
+                        HARGA STARS · WALLPAPER PROFIL
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {paidWallpapers.map((wp) => {
+                          const autoVal = resolveItemStarsPrice({
+                            itemType: 'wallpaper',
+                            itemId: wp.id,
+                            priceIdr: wp.price,
+                            starsConfig: previewStarsCfg,
+                            explicitStars: wp.priceStars ?? null,
+                          });
+                          return (
+                            <div
+                              key={wp.id}
+                              className="flex items-center justify-between gap-2 text-[10px]"
+                            >
+                              <span className="truncate text-[#e3fafc]">
+                                {wp.name}{' '}
+                                <span className="text-[#9e8bb8]">({formatRupiah(wp.price)})</span>
+                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={100000}
+                                value={starsWallpaperDraft[wp.id] ?? ''}
+                                onChange={(e) =>
+                                  setStarsWallpaperDraft((prev) => ({
+                                    ...prev,
+                                    [wp.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder={`${autoVal} ⭐`}
+                                className="w-20 rounded border border-white/15 bg-[#0d0717] px-1.5 py-1 text-right text-[10px] text-[#ffd43b]"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Override Skin QRIS & Bundel */}
+                  {(qrisEligibleSkins.length > 0 || bundlesDraft.length > 0) && (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {qrisEligibleSkins.length > 0 && (
+                        <div className="space-y-1 rounded-lg border border-white/10 bg-[#140b24]/80 p-2">
+                          <div className="text-[9px] font-bold text-[#ffd43b]">HARGA STARS · SKIN QRIS</div>
+                          {qrisEligibleSkins.map((sk) => {
+                            const r = resolveSkinPricing(sk, eventsConfig.skinPricing);
+                            const autoVal = resolveItemStarsPrice({
+                              itemType: 'skin',
+                              itemId: sk.id,
+                              priceIdr: r.finalPrice,
+                              starsConfig: previewStarsCfg,
+                              explicitStars: clampStarsPrice(starsSkinDraft[sk.id]),
+                            });
+                            return (
+                              <div key={sk.id} className="flex items-center justify-between gap-2 text-[10px]">
+                                <span className="truncate text-[#e9d8fd]">
+                                  {sk.name}{' '}
+                                  <span className="text-[#9e8bb8]">({formatRupiah(r.finalPrice)})</span>
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={100000}
+                                  value={starsSkinDraft[sk.id] ?? ''}
+                                  onChange={(e) =>
+                                    setStarsSkinDraft((prev) => ({ ...prev, [sk.id]: e.target.value }))
+                                  }
+                                  placeholder={`${autoVal} ⭐`}
+                                  className="w-20 rounded border border-white/15 bg-[#0d0717] px-1.5 py-1 text-right text-[10px] text-[#ffd43b]"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {bundlesDraft.length > 0 && (
+                        <div className="space-y-1 rounded-lg border border-white/10 bg-[#140b24]/80 p-2">
+                          <div className="text-[9px] font-bold text-[#ffd43b]">HARGA STARS · BUNDEL</div>
+                          {bundlesDraft.map((bd) => {
+                            const pr = resolveBundlePricing(bd);
+                            const autoVal = resolveItemStarsPrice({
+                              itemType: 'bundle',
+                              itemId: bd.id,
+                              priceIdr: pr.finalPrice,
+                              starsConfig: previewStarsCfg,
+                              explicitStars: clampStarsPrice(starsBundleDraft[bd.id]),
+                            });
+                            return (
+                              <div key={bd.id} className="flex items-center justify-between gap-2 text-[10px]">
+                                <span className="truncate text-[#e9d8fd]">
+                                  {bd.name}{' '}
+                                  <span className="text-[#9e8bb8]">({formatRupiah(pr.finalPrice)})</span>
+                                </span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={100000}
+                                  value={starsBundleDraft[bd.id] ?? ''}
+                                  onChange={(e) =>
+                                    setStarsBundleDraft((prev) => ({ ...prev, [bd.id]: e.target.value }))
+                                  }
+                                  placeholder={`${autoVal} ⭐`}
+                                  className="w-20 rounded border border-white/15 bg-[#0d0717] px-1.5 py-1 text-right text-[10px] text-[#ffd43b]"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[9px] text-[#cbb6e2]">
+                      Preview: {formatStars(resolveItemStarsPrice({ itemType: 'skin', itemId: 'demo', priceIdr: 15000, starsConfig: previewStarsCfg }))} per Rp 15.000
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSaveStarsSettings()}
+                      className="rounded-lg bg-[#ffd43b] px-3 py-1.5 font-pixel text-[8px] text-[#1a0b24] hover:bg-[#fcc419] cursor-pointer disabled:opacity-50"
+                    >
+                      SIMPAN PENGATURAN STARS
+                    </button>
+                  </div>
+                </div>
+
                 {/* Section 0: Penawaran Terbatas (QRIS Only — Add / Edit / Discount / Takedown / Lepas) */}
                 <div className="rounded-xl border border-[#ff87b2]/55 bg-gradient-to-br from-[#3b1530] to-[#1e102b] p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -2891,7 +4099,9 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                         ? 'SKIN'
                         : o.itemType === 'nick_style'
                           ? 'GAYA NICK'
-                          : 'EMOTE';
+                          : o.itemType === 'wallpaper'
+                            ? 'WALLPAPER'
+                            : 'EMOTE';
                   const typeBadgeCls =
                     o.itemType === 'bundle'
                       ? 'bg-emerald-400/20 text-emerald-300'
@@ -2899,7 +4109,9 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                         ? 'bg-[#ffd43b]/20 text-[#ffd43b]'
                         : o.itemType === 'nick_style'
                           ? 'bg-pink-400/20 text-pink-200'
-                          : 'bg-purple-400/20 text-purple-200';
+                          : o.itemType === 'wallpaper'
+                            ? 'bg-cyan-400/20 text-cyan-200'
+                            : 'bg-purple-400/20 text-purple-200';
                   const displayItemName = o.itemName || o.emoteName || o.itemId;
                   const targetLabel =
                     o.isGift && o.recipientUsername

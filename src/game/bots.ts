@@ -136,9 +136,12 @@ export interface BotProfile {
   lastSeasonLabel: string | null;
   topClassicBestRank: number | null;
   topClassicBestScore: number | null;
+  topClassicBestHeight: number | null;
+  topClassicBestCombo: number | null;
   topClassicBestDate: string | null;
   topRushBestRank: number | null;
   topRushBestTimeMs: number | null;
+  topRushBestCombo: number | null;
   topRushBestDate: string | null;
   allTimeClassicScore: number;
   allTimeClassicHeight: number;
@@ -587,9 +590,12 @@ interface BotSeasonHistoryRecord {
   lastSeasonLabel: string | null;
   topClassicBestRank: number | null;
   topClassicBestScore: number | null;
+  topClassicBestHeight: number | null;
+  topClassicBestCombo: number | null;
   topClassicBestDate: string | null;
   topRushBestRank: number | null;
   topRushBestTimeMs: number | null;
+  topRushBestCombo: number | null;
   topRushBestDate: string | null;
   bestClassicScore: number;
   bestClassicHeight: number;
@@ -702,9 +708,12 @@ function getCompletedSeasonHistoryForBots(
     lastSeasonLabel: null,
     topClassicBestRank: null,
     topClassicBestScore: null,
+    topClassicBestHeight: null,
+    topClassicBestCombo: null,
     topClassicBestDate: null,
     topRushBestRank: null,
     topRushBestTimeMs: null,
+    topRushBestCombo: null,
     topRushBestDate: null,
     bestClassicScore: 0,
     bestClassicHeight: 0,
@@ -759,6 +768,13 @@ function getCompletedSeasonHistoryForBots(
           ) {
             rec.topClassicBestRank = rank;
             rec.topClassicBestScore = entry.score;
+            const h = estimateClassicHeightForScore(entry.score, hash01(entry.idx * 11 + sBucket));
+            rec.topClassicBestHeight = h;
+            rec.topClassicBestCombo = estimateClassicBestCombo(
+              entry.score,
+              h,
+              hash01(entry.idx * 15 + sBucket * 3)
+            );
             rec.topClassicBestDate = shortDate;
           }
         });
@@ -793,6 +809,10 @@ function getCompletedSeasonHistoryForBots(
           ) {
             rec.topRushBestRank = rank;
             rec.topRushBestTimeMs = entry.timeMs;
+            rec.topRushBestCombo = estimateRushBestCombo(
+              entry.timeMs,
+              hash01(entry.idx * 19 + sBucket)
+            );
             rec.topRushBestDate = shortDate;
           }
         });
@@ -973,9 +993,12 @@ export function buildDynamicBotRoster(
       lastSeasonLabel: seasonHistory[idx].lastSeasonLabel,
       topClassicBestRank: seasonHistory[idx].topClassicBestRank,
       topClassicBestScore: seasonHistory[idx].topClassicBestScore,
+      topClassicBestHeight: seasonHistory[idx].topClassicBestHeight,
+      topClassicBestCombo: seasonHistory[idx].topClassicBestCombo,
       topClassicBestDate: seasonHistory[idx].topClassicBestDate,
       topRushBestRank: seasonHistory[idx].topRushBestRank,
       topRushBestTimeMs: seasonHistory[idx].topRushBestTimeMs,
+      topRushBestCombo: seasonHistory[idx].topRushBestCombo,
       topRushBestDate: seasonHistory[idx].topRushBestDate,
       allTimeClassicScore: Math.max(seasonHistory[idx].bestClassicScore, classicScore),
       allTimeClassicHeight:

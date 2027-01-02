@@ -1443,8 +1443,8 @@ export function drawEmoteOverlay(
   ctx.font = 'bold 6px "Press Start 2P", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const metrics = ctx.measureText(text);
-  const bw = Math.ceil(metrics.width) + 8;
+  const textWidth = getCachedLabelWidth(ctx, text);
+  const bw = Math.ceil(textWidth) + 8;
   const bh = 11;
   const bx = Math.round(x - bw / 2);
   const by = Math.round(floatY - bh / 2);
@@ -2934,19 +2934,13 @@ export function drawRetroBackground(
   biome: BiomeId,
   moonOffsetY = 0
 ): void {
-  // Stepped 16-bit sky gradient bands
+  // Stepped 16-bit sky gradient bands (cached per palette to avoid 600+/sec allocations on mobile)
   const bands = 10;
+  const bandColors = getCachedSkyBands(palette.skyTop, palette.skyMid, palette.skyBottom, bands);
   for (let i = 0; i < bands; i++) {
-    const t = i / (bands - 1);
     const bandY = Math.floor((h / bands) * i);
     const bandH = Math.ceil(h / bands) + 1;
-    let color = palette.skyTop;
-    if (t < 0.5) {
-      color = lerpHex(palette.skyTop, palette.skyMid, t * 2);
-    } else {
-      color = lerpHex(palette.skyMid, palette.skyBottom, (t - 0.5) * 2);
-    }
-    px(ctx, 0, bandY, w, bandH, color);
+    px(ctx, 0, bandY, w, bandH, bandColors[i]);
   }
 
   // Crisp twinkling stars
@@ -3100,6 +3094,41 @@ function drawPagodaSilhouette(ctx: CanvasRenderingContext2D, cx: number, baseY: 
   px(ctx, cx - 1, baseY - 45, 2, 10, color);
 }
 
+const skyBandCache = new Map<string, string[]>();
+const labelWidthCache = new Map<string, number>();
+
+function getCachedSkyBands(
+  skyTop: string,
+  skyMid: string,
+  skyBottom: string,
+  bands: number
+): string[] {
+  const key = `${skyTop}|${skyMid}|${skyBottom}|${bands}`;
+  const existing = skyBandCache.get(key);
+  if (existing) return existing;
+  const list: string[] = [];
+  for (let i = 0; i < bands; i++) {
+    const t = i / (bands - 1);
+    list.push(
+      t < 0.5
+        ? lerpHex(skyTop, skyMid, t * 2)
+        : lerpHex(skyMid, skyBottom, (t - 0.5) * 2)
+    );
+  }
+  if (skyBandCache.size > 32) skyBandCache.clear();
+  skyBandCache.set(key, list);
+  return list;
+}
+
+function getCachedLabelWidth(ctx: CanvasRenderingContext2D, text: string): number {
+  const cached = labelWidthCache.get(text);
+  if (cached !== undefined) return cached;
+  const w = ctx.measureText(text).width;
+  if (labelWidthCache.size > 160) labelWidthCache.clear();
+  labelWidthCache.set(text, w);
+  return w;
+}
+
 function lerpHex(hexA: string, hexB: string, t: number): string {
   const a = parseInt(hexA.slice(1), 16);
   const b = parseInt(hexB.slice(1), 16);
@@ -3133,9 +3162,8 @@ export function drawNicknameTag(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const metrics = ctx.measureText(clean);
   const padX = 3;
-  const boxW = Math.ceil(metrics.width) + padX * 2;
+  const boxW = Math.ceil(getCachedLabelWidth(ctx, clean)) + padX * 2;
   const boxH = 10;
   const bx = Math.round(cx - boxW / 2);
   const by = Math.round(cy - boxH / 2);

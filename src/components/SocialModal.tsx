@@ -19,6 +19,8 @@ interface SocialModalProps {
   profile: PlayerProfile | null;
   eventsConfig?: GlobalEventsConfig;
   initialTab?: SocialTabId;
+  initialFriendUid?: string | null;
+  onInitialFriendHandled?: () => void;
   zIndexClass?: string;
   friendUnreadByPair?: Record<string, number>;
   friendUnreadCount?: number;
@@ -27,7 +29,7 @@ interface SocialModalProps {
   onGuildIdChanged: (guildId: string | null) => void;
   onRequireLogin: () => void;
   onStartWarDuel: (room: DuelRoomData, context: ActiveWarDuelContext) => void;
-  onStartFriendDuel?: (room: DuelRoomData) => void;
+  onStartFriendDuel?: (room: DuelRoomData, friendUid?: string) => void;
   onInspectPlayer?: (target: { uid?: string; ninjaId?: string }) => void;
   onClose: () => void;
 }
@@ -36,6 +38,8 @@ export const SocialModal: React.FC<SocialModalProps> = ({
   profile,
   eventsConfig,
   initialTab = 'friends',
+  initialFriendUid = null,
+  onInitialFriendHandled,
   zIndexClass = 'z-50',
   friendUnreadByPair = {},
   friendUnreadCount = 0,
@@ -166,6 +170,8 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                   profile={profile}
                   eventsConfig={eventsConfig}
                   unreadByPair={friendUnreadByPair}
+                  initialFriendUid={initialFriendUid}
+                  onInitialFriendHandled={onInitialFriendHandled}
                   onStartFriendDuel={onStartFriendDuel}
                   onInspectPlayer={onInspectPlayer}
                 />
@@ -186,6 +192,7 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                   profile={profile}
                   myGuild={myGuild}
                   myRole={myRole}
+                  eventsConfig={eventsConfig}
                   onStartWarDuel={onStartWarDuel}
                 />
               )}

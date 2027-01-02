@@ -33,6 +33,8 @@ export interface SeasonArchiveWinner {
   rank: number;
   value: number; // score for classic, timeMs for rush
   mode: 'classic' | 'rush';
+  height?: number | null;
+  bestCombo?: number | null;
   trophiesAwarded: number;
   coinsAwarded: number;
   crystalsAwarded: number;
@@ -160,12 +162,30 @@ export interface DerivedSeasonalHistory {
   lastSeasonLabel: string | null;
   topClassicBestRank: number | null;
   topClassicBestScore: number | null;
+  topClassicBestHeight: number | null;
+  topClassicBestCombo: number | null;
   topClassicBestDate: string | null;
   topRushBestRank: number | null;
   topRushBestTimeMs: number | null;
+  topRushBestCombo: number | null;
   topRushBestDate: string | null;
   bestClassicScore: number | null;
   bestRushTimeMs: number | null;
+}
+
+export function toPositiveNumber(raw: unknown, minValue = 1): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = typeof raw === 'number' ? raw : Number(String(raw).replace(/[^0-9.-]/g, ''));
+  if (!Number.isFinite(n) || n < minValue) return null;
+  return Math.floor(n);
+}
+
+function normalizeWinnerList(raw: unknown): SeasonArchiveWinner[] {
+  if (Array.isArray(raw)) return raw as SeasonArchiveWinner[];
+  if (raw && typeof raw === 'object') {
+    return Object.values(raw as Record<string, unknown>) as SeasonArchiveWinner[];
+  }
+  return [];
 }
 
 /**
@@ -185,14 +205,18 @@ export function deriveSeasonalHistoryFromArchives(
     lastSeasonLabel: null,
     topClassicBestRank: null,
     topClassicBestScore: null,
+    topClassicBestHeight: null,
+    topClassicBestCombo: null,
     topClassicBestDate: null,
     topRushBestRank: null,
     topRushBestTimeMs: null,
+    topRushBestCombo: null,
     topRushBestDate: null,
     bestClassicScore: null,
     bestRushTimeMs: null,
   };
-  if (!uid || !Array.isArray(archives) || archives.length === 0) return out;
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid || !Array.isArray(archives) || archives.length === 0) return out;
 
   const sorted = [...archives].sort((a, b) => Number(a.resetAtMs || 0) - Number(b.resetAtMs || 0));
   let newestMatchedResetAt = -1;
@@ -203,19 +227,19 @@ export function deriveSeasonalHistoryFromArchives(
     const resetAt = Number(arch.resetAtMs || 0);
     let matchedThisSeason = false;
 
-    const classicList = Array.isArray(arch.classicWinners) ? arch.classicWinners : [];
+    const classicList = normalizeWinnerList(arch.classicWinners);
     for (const w of classicList) {
-      if (!w || w.uid !== uid) continue;
-      const rank = Math.floor(Number(w.rank || 0));
-      const val = Number(w.value || 0);
-      if (rank < 1 || rank > 10) continue;
+      if (!w || String(w.uid || '').trim() !== cleanUid) continue;
+      const rank = toPositiveNumber(w.rank, 1);
+      const val = toPositiveNumber(w.value, 1);
+      if (rank === null || rank > 10) continue;
       matchedThisSeason = true;
       out.top10ClassicCount += 1;
       out.top10Count += 1;
       out.topBestRank = out.topBestRank === null ? rank : Math.min(out.topBestRank, rank);
-      if (val > 0) {
+      if (val !== null) {
         out.bestClassicScore =
-          out.bestClassicScore === null ? Math.floor(val) : Math.max(out.bestClassicScore, Math.floor(val));
+          out.bestClassicScore === null ? val : Math.max(out.bestClassicScore, val);
       }
       if (
         shouldReplaceSeasonalRecord({
@@ -223,28 +247,30 @@ export function deriveSeasonalHistoryFromArchives(
           prevRank: out.topClassicBestRank,
           prevValue: out.topClassicBestScore,
           newRank: rank,
-          newValue: val > 0 ? val : null,
+          newValue: val,
         })
       ) {
         out.topClassicBestRank = rank;
-        out.topClassicBestScore = val > 0 ? Math.floor(val) : null;
+        out.topClassicBestScore = val;
+        out.topClassicBestHeight = toPositiveNumber(w.height, 1);
+        out.topClassicBestCombo = toPositiveNumber(w.bestCombo, 0);
         out.topClassicBestDate = shortDate;
       }
     }
 
-    const rushList = Array.isArray(arch.rushWinners) ? arch.rushWinners : [];
+    const rushList = normalizeWinnerList(arch.rushWinners);
     for (const w of rushList) {
-      if (!w || w.uid !== uid) continue;
-      const rank = Math.floor(Number(w.rank || 0));
-      const val = Number(w.value || 0);
-      if (rank < 1 || rank > 10) continue;
+      if (!w || String(w.uid || '').trim() !== cleanUid) continue;
+      const rank = toPositiveNumber(w.rank, 1);
+      const val = toPositiveNumber(w.value, 1000);
+      if (rank === null || rank > 10) continue;
       matchedThisSeason = true;
       out.top10RushCount += 1;
       out.top10Count += 1;
       out.topBestRank = out.topBestRank === null ? rank : Math.min(out.topBestRank, rank);
-      if (val >= 1000) {
+      if (val !== null) {
         out.bestRushTimeMs =
-          out.bestRushTimeMs === null ? Math.floor(val) : Math.min(out.bestRushTimeMs, Math.floor(val));
+          out.bestRushTimeMs === null ? val : Math.min(out.bestRushTimeMs, val);
       }
       if (
         shouldReplaceSeasonalRecord({
@@ -252,11 +278,12 @@ export function deriveSeasonalHistoryFromArchives(
           prevRank: out.topRushBestRank,
           prevValue: out.topRushBestTimeMs,
           newRank: rank,
-          newValue: val >= 1000 ? val : null,
+          newValue: val,
         })
       ) {
         out.topRushBestRank = rank;
-        out.topRushBestTimeMs = val >= 1000 ? Math.floor(val) : null;
+        out.topRushBestTimeMs = val;
+        out.topRushBestCombo = toPositiveNumber(w.bestCombo, 0);
         out.topRushBestDate = shortDate;
       }
     }

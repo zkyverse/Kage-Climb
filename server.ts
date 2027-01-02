@@ -25,6 +25,27 @@ import {
   THEME_AI_JSON_SCHEMA,
   sanitizeCustomThemeBlueprint,
 } from './src/game/themeBlueprint.ts';
+import {
+  WALLPAPER_AI_JSON_SCHEMA,
+  getProfileWallpaper,
+  sanitizeWallpaperBlueprint,
+} from './src/game/wallpapers.ts';
+import { EMOTES } from './src/game/emotes.ts';
+import { NICK_STYLES } from './src/game/nickStyles.ts';
+import {
+  type ShopBundleDef,
+  type SkinPriceOverride,
+  getEffectiveBundles,
+  getNinjaSkin,
+  resolveBundlePricing,
+  resolveSkinPricing,
+} from './src/game/skins.ts';
+import {
+  isValidStarsItemId,
+  isValidStarsItemType,
+  resolveItemStarsPrice,
+  sanitizeStarsConfig,
+} from './src/game/stars.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
@@ -224,22 +245,26 @@ function getTelegramWebAppUrl(): string {
   return DEFAULT_TELEGRAM_WEBAPP_URL;
 }
 
-async function callTelegramBotApi(
+async function callTelegramBotApi<T = unknown>(
   botToken: string,
   method: string,
   payload: Record<string, unknown>
-): Promise<{ ok: boolean; description?: string }> {
+): Promise<{ ok: boolean; description?: string; result?: T }> {
   try {
     const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = (await res.json().catch(() => null)) as { ok?: boolean; description?: string } | null;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+      result?: T;
+    } | null;
     if (!res.ok || !data?.ok) {
       return { ok: false, description: data?.description || `HTTP ${res.status}` };
     }
-    return { ok: true };
+    return { ok: true, result: data.result };
   } catch (err) {
     return { ok: false, description: err instanceof Error ? err.message : 'network error' };
   }
@@ -267,7 +292,7 @@ async function configureTelegramBotOnStartup(): Promise<void> {
   const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim() ?? '';
   const webhookPayload: Record<string, unknown> = {
     url: webhookUrl,
-    allowed_updates: ['message'],
+    allowed_updates: ['message', 'pre_checkout_query'],
   };
   if (webhookSecret) {
     webhookPayload.secret_token = webhookSecret;
@@ -324,12 +349,44 @@ async function handleTelegramWebhook(req: Request, res: Response): Promise<void>
   }
 
   const body = req.body as {
+    pre_checkout_query?: {
+      id?: string;
+      currency?: string;
+      total_amount?: number;
+      invoice_payload?: string;
+      from?: { id?: number; first_name?: string };
+    };
     message?: {
       chat?: { id?: number };
       text?: string;
       from?: { first_name?: string };
+      successful_payment?: {
+        currency?: string;
+        total_amount?: number;
+        invoice_payload?: string;
+        telegram_payment_charge_id?: string;
+      };
     };
   } | undefined;
+
+  // 1) Pre-checkout validation for Telegram Stars (must answer within 10s)
+  if (body?.pre_checkout_query?.id) {
+    await handleTelegramPreCheckout(botToken, body.pre_checkout_query);
+    res.status(200).json({ ok: true });
+    return;
+  }
+
+  // 2) Successful Telegram Stars payment fulfillment (idempotent Firestore transaction)
+  if (body?.message?.successful_payment) {
+    await handleTelegramSuccessfulPayment(
+      botToken,
+      body.message.chat?.id,
+      body.message.successful_payment
+    );
+    res.status(200).json({ ok: true });
+    return;
+  }
+
   const chatId = body?.message?.chat?.id;
   const text = (body?.message?.text ?? '').trim();
 
@@ -372,6 +429,519 @@ async function handleTelegramWebhook(req: Request, res: Response): Promise<void>
   }
 
   res.status(200).json({ ok: true });
+}
+
+function escapeHtml(raw: string): string {
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+async function verifyPlayerBearerToken(
+  req: Request
+): Promise<{ ok: true; uid: string } | { ok: false; status: number; message: string }> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return {
+      ok: false,
+      status: 401,
+      message: 'Login diperlukan untuk membayar dengan Telegram Stars.',
+    };
+  }
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken || idToken.length > 4096) {
+    return { ok: false, status: 401, message: 'Token login tidak valid.' };
+  }
+
+  const adminApp = getFirebaseAdminApp();
+  if (adminApp) {
+    try {
+      const decoded = await getAdminAuth(adminApp).verifyIdToken(idToken);
+      if (decoded.uid) return { ok: true, uid: decoded.uid };
+    } catch {
+      // Fall through to REST lookup check below for clear error response
+    }
+  }
+
+  if (!FIREBASE_WEB_API_KEY) {
+    return { ok: false, status: 500, message: 'Konfigurasi autentikasi server belum lengkap.' };
+  }
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!lookupRes.ok) {
+      return { ok: false, status: 401, message: 'Sesi login berakhir. Silakan login ulang.' };
+    }
+    const data = (await lookupRes.json()) as {
+      users?: Array<{ localId?: string; disabled?: boolean }>;
+    };
+    const user = data.users?.[0];
+    if (!user || !user.localId || user.disabled) {
+      return { ok: false, status: 401, message: 'Akun tidak ditemukan atau dinonaktifkan.' };
+    }
+    return { ok: true, uid: user.localId };
+  } catch {
+    return { ok: false, status: 502, message: 'Gagal memverifikasi sesi login.' };
+  }
+}
+
+async function handleTelegramStarsInvoice(req: Request, res: Response): Promise<void> {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkRateLimit(`stars:ip:${clientIp}`)) {
+    res.status(429).json({ ok: false, error: 'Terlalu banyak permintaan. Coba sebentar lagi.' });
+    return;
+  }
+
+  const authCheck = await verifyPlayerBearerToken(req);
+  if (!authCheck.ok) {
+    res.status(authCheck.status).json({ ok: false, error: authCheck.message });
+    return;
+  }
+  if (!checkRateLimit(`stars:uid:${authCheck.uid}`)) {
+    res.status(429).json({ ok: false, error: 'Terlalu banyak transaksi dalam 1 menit.' });
+    return;
+  }
+
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? '';
+  if (!botToken) {
+    res.status(503).json({ ok: false, error: 'TELEGRAM_BOT_TOKEN belum diatur di server.' });
+    return;
+  }
+
+  const adminApp = getFirebaseAdminApp();
+  if (!adminApp) {
+    res.status(503).json({ ok: false, error: 'Firebase Admin belum dikonfigurasi di server.' });
+    return;
+  }
+
+  const body = req.body as {
+    itemType?: unknown;
+    itemId?: unknown;
+    isGift?: unknown;
+    recipientUid?: unknown;
+  } | undefined;
+
+  if (!isValidStarsItemType(body?.itemType) || !isValidStarsItemId(body?.itemId)) {
+    res.status(400).json({ ok: false, error: 'Item pembelian tidak valid.' });
+    return;
+  }
+
+  const itemType = body.itemType;
+  const itemId = body.itemId.trim();
+  const isGift = Boolean(body?.isGift);
+  const recipientUidRaw = typeof body?.recipientUid === 'string' ? body.recipientUid.trim() : '';
+
+  if (isGift && (!recipientUidRaw || !/^[a-zA-Z0-9_-]{1,128}$/.test(recipientUidRaw))) {
+    res.status(400).json({ ok: false, error: 'ID penerima gift tidak valid.' });
+    return;
+  }
+
+  try {
+    const db = getAdminFirestore(adminApp);
+    const eventsSnap = await db.collection('global_config').doc('events').get();
+    const eventsData = (eventsSnap.exists ? eventsSnap.data() : {}) as Record<string, unknown>;
+    const starsConfig = sanitizeStarsConfig(eventsData.starsConfig);
+
+    if (!starsConfig.enabled) {
+      res.status(400).json({
+        ok: false,
+        error: 'Pembayaran Telegram Stars sedang dinonaktifkan sementara oleh GM.',
+      });
+      return;
+    }
+
+    const skinPricing =
+      eventsData.skinPricing && typeof eventsData.skinPricing === 'object'
+        ? (eventsData.skinPricing as Record<string, SkinPriceOverride>)
+        : null;
+    const shopBundles = Array.isArray(eventsData.shopBundles)
+      ? (eventsData.shopBundles as ShopBundleDef[])
+      : null;
+
+    let itemName = '';
+    let itemDescription = '';
+    let priceIdr = 0;
+    let explicitStars: number | null = null;
+    let bundleSkinId: string | null = null;
+    let bundleEmoteId: string | null = null;
+
+    if (itemType === 'emote') {
+      const emote = EMOTES.find((e) => e.id === itemId);
+      if (!emote || emote.priceIdr <= 0) {
+        res.status(400).json({ ok: false, error: 'Emote tidak tersedia untuk dibeli.' });
+        return;
+      }
+      itemName = emote.name;
+      itemDescription = emote.description;
+      priceIdr = emote.priceIdr;
+    } else if (itemType === 'nick_style') {
+      const style = NICK_STYLES.find((s) => s.id === itemId);
+      if (!style || style.currency !== 'idr' || style.price <= 0) {
+        res.status(400).json({ ok: false, error: 'Gaya nama ini tidak tersedia untuk Stars.' });
+        return;
+      }
+      itemName = style.name;
+      itemDescription = style.description;
+      priceIdr = style.price;
+    } else if (itemType === 'bundle') {
+      const activeBundles = getEffectiveBundles(shopBundles, false);
+      const bundle = activeBundles.find((b) => b.id === itemId);
+      if (!bundle || bundle.currency !== 'idr') {
+        res.status(400).json({ ok: false, error: 'Paket bundel tidak ditemukan atau nonaktif.' });
+        return;
+      }
+      const pricing = resolveBundlePricing(bundle);
+      if (pricing.finalPrice <= 0 && !bundle.priceStars) {
+        res.status(400).json({ ok: false, error: 'Harga paket bundel belum valid.' });
+        return;
+      }
+      itemName = bundle.name;
+      itemDescription = bundle.description || 'Paket Skin + Emote eksklusif Kage Climb';
+      priceIdr = pricing.finalPrice;
+      explicitStars = bundle.priceStars ?? null;
+      bundleSkinId = bundle.skinId;
+      bundleEmoteId = bundle.emoteId;
+    } else if (itemType === 'wallpaper') {
+      const customWpSnap = await db.collection('custom_wallpapers').doc(itemId).get();
+      let wpDef = null;
+      if (customWpSnap.exists) {
+        const wd = customWpSnap.data() as Record<string, unknown>;
+        if (wd.active === false || wd.gmOnly === true) {
+          res.status(400).json({ ok: false, error: 'Wallpaper ini sedang tidak tersedia di toko.' });
+          return;
+        }
+        wpDef = sanitizeWallpaperBlueprint({ ...wd, id: itemId });
+      } else {
+        const builtinWp = getProfileWallpaper(itemId);
+        if (builtinWp.id !== itemId || builtinWp.gmOnly) {
+          res.status(400).json({ ok: false, error: 'Wallpaper tidak ditemukan.' });
+          return;
+        }
+        wpDef = builtinWp;
+      }
+      if (wpDef.currency !== 'idr') {
+        res.status(400).json({
+          ok: false,
+          error: 'Wallpaper ini tidak dijual dengan pembayaran Rupiah/Stars.',
+        });
+        return;
+      }
+      if (wpDef.price <= 0 && !wpDef.priceStars) {
+        res.status(400).json({ ok: false, error: 'Harga wallpaper belum valid.' });
+        return;
+      }
+      itemName = wpDef.name;
+      itemDescription = wpDef.description || 'Wallpaper kartu profil Kage Climb';
+      priceIdr = wpDef.price;
+      explicitStars = wpDef.priceStars ?? null;
+    } else {
+      // skin (check custom_skins first, then built-in catalog)
+      const customSnap = await db.collection('custom_skins').doc(itemId).get();
+      let skinDef = null;
+      if (customSnap.exists) {
+        const sd = customSnap.data() as Record<string, unknown>;
+        if (sd.gmOnly === true || sd.active === false) {
+          res.status(400).json({ ok: false, error: 'Skin ini tidak tersedia di toko.' });
+          return;
+        }
+        skinDef = {
+          ...getNinjaSkin('default'),
+          id: itemId,
+          name: String(sd.name || itemId),
+          description: String(sd.description || 'Skin eksklusif Kage Climb'),
+          currency: (typeof sd.currency === 'string' ? sd.currency : 'idr') as ReturnType<typeof getNinjaSkin>['currency'],
+          price: Number(sd.price || 0),
+          active: sd.active !== false,
+          gmOnly: Boolean(sd.gmOnly),
+          limitedOffer: Boolean(sd.limitedOffer),
+          unlockLevel: undefined,
+          defaultDiscountPrice: undefined,
+        };
+      } else {
+        const builtin = getNinjaSkin(itemId);
+        if (builtin.id !== itemId || builtin.gmOnly) {
+          res.status(400).json({ ok: false, error: 'Skin tidak ditemukan.' });
+          return;
+        }
+        skinDef = builtin;
+      }
+
+      const pricing = resolveSkinPricing(skinDef, skinPricing);
+      if (!pricing.active || pricing.currency !== 'idr') {
+        res.status(400).json({ ok: false, error: 'Skin ini tidak dijual dengan pembayaran Rupiah/Stars.' });
+        return;
+      }
+      if (pricing.finalPrice <= 0 && !pricing.priceStars) {
+        res.status(400).json({ ok: false, error: 'Harga skin belum valid.' });
+        return;
+      }
+      itemName = skinDef.name;
+      itemDescription = pricing.limitedSubtitle || skinDef.description || 'Skin eksklusif Kage Climb';
+      priceIdr = pricing.finalPrice;
+      explicitStars = pricing.priceStars ?? null;
+    }
+
+    const amountStars = resolveItemStarsPrice({
+      itemType,
+      itemId,
+      priceIdr,
+      starsConfig,
+      explicitStars,
+    });
+    if (!Number.isInteger(amountStars) || amountStars < 1 || amountStars > 100000) {
+      res.status(400).json({ ok: false, error: 'Nominal Telegram Stars tidak valid.' });
+      return;
+    }
+
+    let recipientUsername: string | null = null;
+    if (isGift) {
+      const recipSnap = await db
+        .collection('users')
+        .doc(recipientUidRaw)
+        .collection('public')
+        .doc('profile')
+        .get();
+      if (!recipSnap.exists) {
+        res.status(404).json({ ok: false, error: 'Akun penerima gift tidak ditemukan.' });
+        return;
+      }
+      recipientUsername = String(recipSnap.data()?.username || 'Ninja').slice(0, 24);
+    }
+
+    const orderRef = db.collection('stars_orders').doc();
+    const orderId = orderRef.id;
+    const invoiceTitle = (isGift ? `Gift: ${itemName}` : itemName).slice(0, 32);
+    const invoiceDesc = (
+      isGift && recipientUsername
+        ? `Hadiah ${itemName} untuk ${recipientUsername} di Kage Climb.`
+        : itemDescription || `${itemName} — Kage Climb`
+    ).slice(0, 250);
+
+    await orderRef.set({
+      uid: authCheck.uid,
+      itemType,
+      itemId,
+      itemName: itemName.slice(0, 64),
+      amountStars,
+      priceIdr: Math.max(0, Math.floor(priceIdr)),
+      bundleSkinId,
+      bundleEmoteId,
+      isGift,
+      recipientUid: isGift ? recipientUidRaw : null,
+      recipientUsername,
+      status: 'pending',
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    const invoiceRes = await callTelegramBotApi<string>(botToken, 'createInvoiceLink', {
+      title: invoiceTitle,
+      description: invoiceDesc,
+      payload: orderId,
+      currency: 'XTR',
+      prices: [{ label: invoiceTitle, amount: amountStars }],
+    });
+
+    if (!invoiceRes.ok || typeof invoiceRes.result !== 'string') {
+      await orderRef.update({
+        status: 'failed',
+        errorReason: (invoiceRes.description || 'invoice_error').slice(0, 120),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      res.status(502).json({
+        ok: false,
+        error: `Gagal membuat link pembayaran Stars: ${invoiceRes.description || 'coba lagi.'}`,
+      });
+      return;
+    }
+
+    res.status(200).json({
+      ok: true,
+      invoiceUrl: invoiceRes.result,
+      orderId,
+      amountStars,
+      itemName,
+    });
+  } catch (err) {
+    console.error('[api/telegram/stars/invoice] error:', err instanceof Error ? err.message : 'unknown');
+    res.status(500).json({ ok: false, error: 'Gagal menyiapkan tagihan Telegram Stars.' });
+  }
+}
+
+async function handleTelegramPreCheckout(
+  botToken: string,
+  query: { id?: string; currency?: string; total_amount?: number; invoice_payload?: string }
+): Promise<void> {
+  const queryId = query.id;
+  if (!queryId) return;
+
+  const reject = async (errorMessage: string) => {
+    await callTelegramBotApi(botToken, 'answerPreCheckoutQuery', {
+      pre_checkout_query_id: queryId,
+      ok: false,
+      error_message: errorMessage,
+    });
+  };
+
+  if (query.currency !== 'XTR') {
+    await reject('Mata uang pembayaran tidak valid.');
+    return;
+  }
+  const orderId = (query.invoice_payload ?? '').trim();
+  if (!orderId || !/^[a-zA-Z0-9_-]{1,128}$/.test(orderId)) {
+    await reject('Pesanan tidak ditemukan.');
+    return;
+  }
+
+  const adminApp = getFirebaseAdminApp();
+  if (!adminApp) {
+    await reject('Server sedang sibuk. Silakan coba lagi.');
+    return;
+  }
+
+  try {
+    const db = getAdminFirestore(adminApp);
+    const snap = await db.collection('stars_orders').doc(orderId).get();
+    if (!snap.exists) {
+      await reject('Pesanan tidak ditemukan atau sudah kedaluwarsa.');
+      return;
+    }
+    const order = snap.data() as Record<string, unknown>;
+    if (order.status !== 'pending') {
+      await reject('Pesanan ini sudah diproses atau dibatalkan.');
+      return;
+    }
+    if (Number(order.amountStars) !== Number(query.total_amount)) {
+      await reject('Jumlah Telegram Stars tidak sesuai dengan pesanan.');
+      return;
+    }
+    await callTelegramBotApi(botToken, 'answerPreCheckoutQuery', {
+      pre_checkout_query_id: queryId,
+      ok: true,
+    });
+  } catch (err) {
+    console.error('[pre_checkout_query] error:', err instanceof Error ? err.message : 'unknown');
+    await reject('Gagal memverifikasi pesanan.');
+  }
+}
+
+async function handleTelegramSuccessfulPayment(
+  botToken: string,
+  chatId: number | undefined,
+  payment: {
+    currency?: string;
+    total_amount?: number;
+    invoice_payload?: string;
+    telegram_payment_charge_id?: string;
+  }
+): Promise<void> {
+  if (payment.currency !== 'XTR') return;
+  const orderId = (payment.invoice_payload ?? '').trim();
+  if (!orderId || !/^[a-zA-Z0-9_-]{1,128}$/.test(orderId)) return;
+
+  const adminApp = getFirebaseAdminApp();
+  if (!adminApp) return;
+
+  try {
+    const db = getAdminFirestore(adminApp);
+    const orderRef = db.collection('stars_orders').doc(orderId);
+    const outcome = await db.runTransaction(async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists) return { granted: false as const, reason: 'missing' };
+      const order = orderSnap.data() as Record<string, unknown>;
+      if (order.status === 'paid') return { granted: false as const, reason: 'already_paid' };
+      if (Number(order.amountStars) !== Number(payment.total_amount)) {
+        return { granted: false as const, reason: 'amount_mismatch' };
+      }
+
+      const targetUid =
+        order.isGift && typeof order.recipientUid === 'string' && order.recipientUid
+          ? order.recipientUid
+          : String(order.uid || '');
+      if (!targetUid) return { granted: false as const, reason: 'no_target' };
+
+      const profileRef = db.collection('users').doc(targetUid).collection('public').doc('profile');
+      const profileSnap = await tx.get(profileRef);
+      const data = (profileSnap.exists ? profileSnap.data() : {}) as Record<string, unknown>;
+
+      const profileUpdate: Record<string, unknown> = {
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      const itemType = String(order.itemType || 'emote');
+      const itemId = String(order.itemId || '');
+
+      if (itemType === 'bundle') {
+        const curSkins = Array.isArray(data.ownedSkins)
+          ? (data.ownedSkins as unknown[]).filter((e): e is string => typeof e === 'string')
+          : ['default'];
+        const curEmotes = Array.isArray(data.ownedEmotes)
+          ? (data.ownedEmotes as unknown[]).filter((e): e is string => typeof e === 'string')
+          : ['wave'];
+        if (typeof order.bundleSkinId === 'string' && order.bundleSkinId) {
+          profileUpdate.ownedSkins = Array.from(new Set([...curSkins, 'default', order.bundleSkinId]));
+        }
+        if (typeof order.bundleEmoteId === 'string' && order.bundleEmoteId) {
+          profileUpdate.ownedEmotes = Array.from(new Set([...curEmotes, 'wave', order.bundleEmoteId]));
+        }
+      } else if (itemType === 'skin') {
+        const curSkins = Array.isArray(data.ownedSkins)
+          ? (data.ownedSkins as unknown[]).filter((e): e is string => typeof e === 'string')
+          : ['default'];
+        profileUpdate.ownedSkins = Array.from(new Set([...curSkins, 'default', itemId]));
+      } else if (itemType === 'nick_style') {
+        const curStyles = Array.isArray(data.ownedNickStyles)
+          ? (data.ownedNickStyles as unknown[]).filter((e): e is string => typeof e === 'string')
+          : ['default'];
+        profileUpdate.ownedNickStyles = Array.from(new Set([...curStyles, 'default', itemId]));
+      } else if (itemType === 'wallpaper') {
+        const curWps = Array.isArray(data.ownedWallpapers)
+          ? (data.ownedWallpapers as unknown[]).filter((e): e is string => typeof e === 'string')
+          : ['default'];
+        profileUpdate.ownedWallpapers = Array.from(new Set([...curWps, 'default', itemId]));
+      } else {
+        const curEmotes = Array.isArray(data.ownedEmotes)
+          ? (data.ownedEmotes as unknown[]).filter((e): e is string => typeof e === 'string')
+          : ['wave'];
+        profileUpdate.ownedEmotes = Array.from(new Set([...curEmotes, 'wave', itemId || 'wave']));
+      }
+
+      if (profileSnap.exists) {
+        tx.update(profileRef, profileUpdate);
+      } else {
+        tx.set(profileRef, profileUpdate, { merge: true });
+      }
+      tx.update(orderRef, {
+        status: 'paid',
+        telegramPaymentChargeId: String(payment.telegram_payment_charge_id || '').slice(0, 160),
+        paidAt: FieldValue.serverTimestamp(),
+      });
+
+      return {
+        granted: true as const,
+        itemName: String(order.itemName || 'Item'),
+        amountStars: Number(order.amountStars || payment.total_amount || 0),
+        isGift: Boolean(order.isGift),
+        recipientUsername:
+          typeof order.recipientUsername === 'string' ? order.recipientUsername : null,
+      };
+    });
+
+    if (outcome.granted && typeof chatId === 'number') {
+      const msg = outcome.isGift && outcome.recipientUsername
+        ? `⭐ Pembayaran ${outcome.amountStars} Stars berhasil!\n🎁 <b>${escapeHtml(outcome.itemName)}</b> langsung terkirim ke akun <b>${escapeHtml(outcome.recipientUsername)}</b>.`
+        : `⭐ Pembayaran ${outcome.amountStars} Stars berhasil!\n<b>${escapeHtml(outcome.itemName)}</b> sudah langsung terbuka di akun Kage Climb kamu.`;
+      await callTelegramBotApi(botToken, 'sendMessage', {
+        chat_id: chatId,
+        text: msg,
+        parse_mode: 'HTML',
+      });
+    }
+  } catch (err) {
+    console.error('[successful_payment] error:', err instanceof Error ? err.message : 'unknown');
+  }
 }
 
 function checkRateLimit(key: string): boolean {
@@ -731,6 +1301,104 @@ async function handleGenerateTheme(req: Request, res: Response): Promise<void> {
   }
 }
 
+const WALLPAPER_SYSTEM_INSTRUCTION = [
+  'Kamu adalah art director game pixel-art 2D "Kage Climb".',
+  'Tugasmu merancang WALLPAPER KARTU PROFIL (kotak hero tempat avatar ninja, nama, titel, dan bar level ditampilkan).',
+  '1. Buat palet 3 warna gradasi harmonis & atmosferik: `skyTop` (gelap atas), `skyMid` (tengah kaya warna), `skyBottom` (bawah/horizon hangat atau bercahaya).',
+  '2. Pilih `motif` dan `particle` yang cocok dengan prompt GM.',
+  '3. `scrimOpacity` antara 0.36 sampai 0.56 supaya teks putih/emas tetap tajam terbaca di layar HP.',
+  '4. Jika GM menyebut "soul" / "roh" / "event soul", gunakan `currency: "souls"` dengan `price` 80–250; selain itu gunakan `currency: "idr"` dengan `price` 10000–25000.',
+  '5. Semua warna wajib format hex 6 digit `#RRGGBB`. Gunakan bahasa Indonesia singkat untuk `name` dan `description`.',
+  '6. Jawab HANYA JSON sesuai skema.',
+].join('\n');
+
+async function handleGenerateWallpaper(req: Request, res: Response): Promise<void> {
+  const authResult = await verifyGmBearerToken(req);
+  if (!authResult.ok) {
+    res.status(authResult.status).json({ error: authResult.message });
+    return;
+  }
+
+  const rateKey = `wallpaper:${authResult.email}:${req.ip || 'unknown'}`;
+  if (!checkRateLimit(rateKey)) {
+    res.status(429).json({
+      error: 'Terlalu banyak permintaan AI dalam 1 menit. Tunggu sebentar ya.',
+    });
+    return;
+  }
+
+  const body = (req.body as { prompt?: unknown } | undefined) ?? {};
+  if (typeof body.prompt !== 'string') {
+    res.status(400).json({ error: 'Prompt wallpaper harus berupa teks.' });
+    return;
+  }
+  const prompt = body.prompt.replace(/\s+/g, ' ').trim();
+  if (prompt.length < 3 || prompt.length > 300) {
+    res.status(400).json({ error: 'Prompt wallpaper harus antara 3 sampai 300 karakter.' });
+    return;
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    res.status(503).json({
+      error:
+        'Secret GEMINI_API_KEY belum diatur di Pengaturan > Secrets. Tambahkan key Gemini di sana lalu coba lagi.',
+    });
+    return;
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: `Rancang wallpaper kartu profil Kage Climb sesuai permintaan: "${prompt}".`,
+      system_instruction: WALLPAPER_SYSTEM_INSTRUCTION,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: WALLPAPER_AI_JSON_SCHEMA,
+      },
+      store: false,
+    });
+
+    const rawText = interaction.output_text?.trim() ?? '';
+    if (!rawText) {
+      res.status(502).json({
+        error: 'Model AI tidak mengembalikan desain wallpaper. Coba perjelas prompt.',
+      });
+      return;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      res.status(502).json({ error: 'Format hasil wallpaper AI tidak valid. Coba ulangi.' });
+      return;
+    }
+
+    const wallpaper = sanitizeWallpaperBlueprint(parsed);
+    res.status(200).json({ wallpaper });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const statusMatch = msg.match(/\b(400|401|403|404|429|500|503)\b/);
+    const code = statusMatch ? Number(statusMatch[1]) : 502;
+    console.error('[api/generate-wallpaper] error:', code, msg.slice(0, 220));
+    if (code === 429) {
+      res.status(429).json({
+        error: 'Kuota AI sedang penuh / rate limit tercapai. Tunggu sebentar lalu coba lagi.',
+      });
+      return;
+    }
+    res.status(502).json({
+      error: 'Gagal menghubungi layanan AI saat merancang wallpaper. Coba lagi sebentar.',
+    });
+  }
+}
+
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
@@ -749,11 +1417,17 @@ async function startServer(): Promise<void> {
   app.post('/api/generate-theme', (req, res) => {
     void handleGenerateTheme(req, res);
   });
+  app.post('/api/generate-wallpaper', (req, res) => {
+    void handleGenerateWallpaper(req, res);
+  });
   app.post('/api/auth/telegram', (req, res) => {
     void handleTelegramAuth(req, res);
   });
   app.post('/api/telegram/webhook', (req, res) => {
     void handleTelegramWebhook(req, res);
+  });
+  app.post('/api/telegram/stars/invoice', (req, res) => {
+    void handleTelegramStarsInvoice(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {
@@ -941,6 +1615,8 @@ async function runAutoWeeklySeasonResetIfDue(): Promise<void> {
         rank,
         value: score,
         mode: 'classic',
+        height: row.data.height !== undefined ? height : null,
+        bestCombo: row.data.bestCombo !== undefined ? combo : null,
         trophiesAwarded: reward.trophies,
         coinsAwarded: reward.coins,
         crystalsAwarded: reward.crystals,
@@ -975,6 +1651,7 @@ async function runAutoWeeklySeasonResetIfDue(): Promise<void> {
         rank,
         value: timeMs,
         mode: 'rush',
+        bestCombo: row.data.bestCombo !== undefined ? Number(row.data.bestCombo || 0) : null,
         trophiesAwarded: reward.trophies,
         coinsAwarded: reward.coins,
         crystalsAwarded: reward.crystals,

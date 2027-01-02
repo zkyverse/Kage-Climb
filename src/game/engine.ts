@@ -129,6 +129,8 @@ export class KageClimbEngine {
   private soulActive = false;
   private seasonalTheme: SeasonalThemeId = 'none';
   private customTheme: CustomThemeBlueprint | null = null;
+  private cachedPaletteKey = '';
+  private cachedPalette: (typeof BIOME_PALETTES)[keyof typeof BIOME_PALETTES] | null = null;
   private activeEmote: { id: EmoteId; remaining: number; duration: number } | null = null;
   private runSummary: RunSummary | null = null;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -322,7 +324,11 @@ export class KageClimbEngine {
     const height = parent ? parent.clientHeight : window.innerHeight;
     if (width <= 0 || height <= 0) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const isCompactTouch =
+      width <= 900 ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    // Nearest-neighbor pixel buffer stays razor sharp at DPR 1 on phones with ~55% less GPU fillrate
+    const dpr = isCompactTouch ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
     this.canvas.width = Math.max(1, Math.floor(width * dpr));
     this.canvas.height = Math.max(1, Math.floor(height * dpr));
 
@@ -873,10 +879,15 @@ export class KageClimbEngine {
     const w = this.virtualW;
     const h = this.virtualH;
     const basePalette = BIOME_PALETTES[this.state.biome];
-    const palette =
-      this.seasonalTheme === 'ai_custom' && this.customTheme
-        ? applyCustomThemeToPalette(basePalette, this.customTheme)
-        : basePalette;
+    let palette = basePalette;
+    if (this.seasonalTheme === 'ai_custom' && this.customTheme) {
+      const pKey = `${this.state.biome}|${this.customTheme.skyTop}|${this.customTheme.skyMid}|${this.customTheme.skyBottom}|${this.customTheme.accentPrimary}|${this.customTheme.accentSecondary}`;
+      if (this.cachedPaletteKey !== pKey || !this.cachedPalette) {
+        this.cachedPaletteKey = pKey;
+        this.cachedPalette = applyCustomThemeToPalette(basePalette, this.customTheme);
+      }
+      palette = this.cachedPalette;
+    }
     const centerX = Math.round(w / 2);
 
     // Subtle decaying trauma shake
@@ -1086,18 +1097,27 @@ export class KageClimbEngine {
       drawSoulAtmosphere(octx, w, h, this.animTime);
     }
 
-    // 10. Floating retro pixel bonus callouts (+5, x2!)
-    octx.font = 'bold 8px "Press Start 2P", monospace';
-    octx.textAlign = 'center';
-    for (const ft of this.floatingTexts) {
-      if (!ft.active) continue;
-      octx.globalAlpha = Math.max(0, 1 - ft.life / ft.maxLife);
-      octx.fillStyle = '#120b1c';
-      octx.fillText(ft.text, Math.round(ft.x + 1), Math.round(ft.y + 1));
-      octx.fillStyle = ft.color;
-      octx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
+    // 10. Floating retro pixel bonus callouts (+5, x2!) — skip font setup when idle
+    let hasFloatingText = false;
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      if (this.floatingTexts[i].active) {
+        hasFloatingText = true;
+        break;
+      }
     }
-    octx.globalAlpha = 1;
+    if (hasFloatingText) {
+      octx.font = 'bold 8px "Press Start 2P", monospace';
+      octx.textAlign = 'center';
+      for (const ft of this.floatingTexts) {
+        if (!ft.active) continue;
+        octx.globalAlpha = Math.max(0, 1 - ft.life / ft.maxLife);
+        octx.fillStyle = '#120b1c';
+        octx.fillText(ft.text, Math.round(ft.x + 1), Math.round(ft.y + 1));
+        octx.fillStyle = ft.color;
+        octx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
+      }
+      octx.globalAlpha = 1;
+    }
 
     // Brief white flash overlay on heavy impact
     if (this.hitFlashTimer > 0.04) {

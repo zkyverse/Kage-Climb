@@ -12,7 +12,9 @@ import {
   fetchPlayerInspectByNinjaId,
   fetchPlayerInspectByUid,
 } from '../services/playerInspectService';
+import { getProfileWallpaper } from '../game/wallpapers';
 import { LevelBadge } from './LevelBadge';
+import { ProfileWallpaperBackdrop } from './ProfileWallpaperBackdrop';
 import { SeasonCrestCard } from './SeasonCrestCard';
 import { StyledNickname } from './StyledNickname';
 import { TitleCrestBadge } from './TitleCrestBadge';
@@ -133,12 +135,14 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
               specialTitle: null,
               equippedSkin: bot.skin,
               equippedNickStyle: null,
+              equippedWallpaper: 'default',
               guildId: bot.guildId,
               guildName: bot.guildName,
               classicBestScore: bot.classicScore,
               classicBestHeight: bot.classicHeight,
               classicBestCombo: bot.classicBestCombo,
               rushBestTimeMs: bot.rushTimeMs,
+              rushBestCombo: bot.rushBestCombo,
               topBestRank: bot.topBestRank,
               top10Count: bot.top10Count,
               top10ClassicCount: bot.top10ClassicCount,
@@ -146,9 +150,12 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
               lastSeasonLabel: bot.lastSeasonLabel,
               topClassicBestRank: bot.topClassicBestRank,
               topClassicBestScore: bot.topClassicBestScore,
+              topClassicBestHeight: bot.topClassicBestHeight,
+              topClassicBestCombo: bot.topClassicBestCombo,
               topClassicBestDate: bot.topClassicBestDate,
               topRushBestRank: bot.topRushBestRank,
               topRushBestTimeMs: bot.topRushBestTimeMs,
+              topRushBestCombo: bot.topRushBestCombo,
               topRushBestDate: bot.topRushBestDate,
               allTimeClassicScore: bot.allTimeClassicScore,
               allTimeClassicHeight: bot.allTimeClassicHeight,
@@ -187,6 +194,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
   if (!open) return null;
 
   const skin = data ? getNinjaSkin(data.equippedSkin) : null;
+  const wallpaper = data ? getProfileWallpaper(data.equippedWallpaper) : getProfileWallpaper('default');
   const now = Date.now();
   const online = data
     ? isSelf || isPlayerOnline(data.lastSeenAtMs, now, data.isOnline)
@@ -255,8 +263,18 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
 
           {!loading && data && (
             <div className="space-y-2">
-              {/* Top hero card */}
-              <div className="flex items-center gap-2.5 rounded-xl border border-[#ffd43b]/25 bg-[#221238] p-2.5">
+              {/* Top hero card (wallpaper applies ONLY to this first box) */}
+              <div
+                className="relative overflow-hidden rounded-xl border bg-[#221238] p-2.5"
+                style={{
+                  borderColor:
+                    wallpaper.id !== 'default'
+                      ? `${wallpaper.borderColor}88`
+                      : 'rgba(255,212,59,0.25)',
+                }}
+              >
+                <ProfileWallpaperBackdrop wallpaper={wallpaper} />
+                <div className="relative z-10 flex items-center gap-2.5">
                 <div className="shrink-0">
                   <NinjaInspectPreview skinId={data.equippedSkin} />
                 </div>
@@ -334,6 +352,7 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                       )}
                     </div>
                   )}
+                </div>
                 </div>
               </div>
 
@@ -506,20 +525,24 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                         <span>Rekor Bayangan</span>
                       </div>
                       <div className="mt-0.5 font-pixel text-[10.5px] text-[#ffe3e3]">
-                        {data.allTimeClassicScore !== null
-                          ? data.allTimeClassicScore.toLocaleString('id-ID')
+                        {data.classicBestScore !== null && data.classicBestScore > 0
+                          ? data.classicBestScore.toLocaleString('id-ID')
                           : '—'}
                       </div>
-                      {data.allTimeClassicHeight !== null && (
-                        <div className="text-[8.5px] text-[#cbb6e2]">
-                          {data.allTimeClassicHeight}m · Kombo {data.allTimeClassicCombo ?? 0}
-                        </div>
-                      )}
                       {data.classicBestScore !== null &&
-                        data.allTimeClassicScore !== null &&
-                        data.classicBestScore < data.allTimeClassicScore && (
-                          <div className="text-[8.5px] text-[#ffc9c9]/80">
-                            Musim ini: {data.classicBestScore.toLocaleString('id-ID')}
+                        data.classicBestScore > 0 &&
+                        (data.classicBestHeight !== null || data.classicBestCombo !== null) && (
+                          <div className="mt-0.5 text-[8.5px] text-[#cbb6e2]">
+                            {[
+                              data.classicBestHeight !== null && data.classicBestHeight > 0
+                                ? `${data.classicBestHeight}m`
+                                : null,
+                              data.classicBestCombo !== null
+                                ? `Kombo ${data.classicBestCombo}`
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
                           </div>
                         )}
                     </div>
@@ -530,13 +553,15 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                         <span>Rekor Kilat</span>
                       </div>
                       <div className="mt-0.5 font-pixel text-[10.5px] text-[#d0ebff]">
-                        {data.allTimeRushTimeMs !== null ? formatRaceTime(data.allTimeRushTimeMs) : '—'}
+                        {data.rushBestTimeMs !== null && data.rushBestTimeMs > 0
+                          ? formatRaceTime(data.rushBestTimeMs)
+                          : '—'}
                       </div>
                       {data.rushBestTimeMs !== null &&
-                        data.allTimeRushTimeMs !== null &&
-                        data.rushBestTimeMs > data.allTimeRushTimeMs && (
-                          <div className="text-[8.5px] text-[#a5d8ff]/80">
-                            Musim ini: {formatRaceTime(data.rushBestTimeMs)}
+                        data.rushBestTimeMs > 0 &&
+                        data.rushBestCombo !== null && (
+                          <div className="mt-0.5 text-[8.5px] text-[#a5d8ff]/90">
+                            Kombo {data.rushBestCombo}
                           </div>
                         )}
                     </div>
@@ -549,23 +574,31 @@ export const PlayerInspectModal: React.FC<PlayerInspectModalProps> = ({
                         <Award className="h-3 w-3 text-[#ffd43b]" />
                         <span>Prestasi Musiman Terbaik</span>
                       </div>
-                      {data.top10Count > 0 && (
-                        <span className="text-[9px] font-semibold text-[#b197fc]">
-                          {data.top10Count}× Top 10
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5 text-[9px] font-semibold text-[#b197fc]">
+                        {data.topBestRank !== null &&
+                          data.topClassicBestRank === null &&
+                          data.topRushBestRank === null && (
+                            <span className="rounded bg-[#ffd43b]/15 px-1.5 py-0.5 text-[#ffe066]">
+                              Terbaik #{data.topBestRank}
+                            </span>
+                          )}
+                        {data.top10Count > 0 && <span>{data.top10Count}× Top 10</span>}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <SeasonCrestCard
                         mode="classic"
                         rank={data.topClassicBestRank}
                         value={data.topClassicBestScore}
+                        height={data.topClassicBestHeight}
+                        bestCombo={data.topClassicBestCombo}
                         dateLabel={data.topClassicBestDate}
                       />
                       <SeasonCrestCard
                         mode="rush"
                         rank={data.topRushBestRank}
                         value={data.topRushBestTimeMs}
+                        bestCombo={data.topRushBestCombo}
                         dateLabel={data.topRushBestDate}
                       />
                     </div>

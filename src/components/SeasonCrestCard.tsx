@@ -5,7 +5,10 @@ interface SeasonCrestCardProps {
   mode: 'classic' | 'rush';
   rank: number | null;
   value: number | null; // score for classic, timeMs for rush
+  height?: number | null;
+  bestCombo?: number | null;
   dateLabel: string | null;
+  titleOverride?: string;
 }
 
 interface TierStyle {
@@ -158,11 +161,14 @@ export const SeasonCrestCard: React.FC<SeasonCrestCardProps> = ({
   mode,
   rank,
   value,
+  height = null,
+  bestCombo = null,
   dateLabel,
+  titleOverride,
 }) => {
   const hasRecord = rank !== null && rank >= 1;
   const st = getTierStyle(hasRecord ? rank : null, mode);
-  const modeTitle = mode === 'classic' ? 'BAYANGAN' : 'KILAT';
+  const modeTitle = titleOverride || (mode === 'classic' ? 'BAYANGAN' : 'KILAT');
   const formattedValue =
     value !== null && value > 0
       ? mode === 'classic'
@@ -222,8 +228,25 @@ export const SeasonCrestCard: React.FC<SeasonCrestCardProps> = ({
         {hasRecord ? formattedValue : '—'}
       </div>
 
+      {/* Mode detail sub-line: height + combo for Bayangan, combo only for Kilat */}
+      {hasRecord && (() => {
+        const detailParts =
+          mode === 'classic'
+            ? [
+                height !== null && height > 0 ? `${height}m` : null,
+                bestCombo !== null && bestCombo >= 0 ? `Kombo ${bestCombo}` : null,
+              ].filter(Boolean)
+            : [bestCombo !== null && bestCombo >= 0 ? `Kombo ${bestCombo}` : null].filter(Boolean);
+        if (detailParts.length === 0) return null;
+        return (
+          <div className="mt-0.5 truncate text-[8px] font-semibold text-[#e5dbff]/90">
+            {detailParts.join(' · ')}
+          </div>
+        );
+      })()}
+
       {/* Sub-label (date of achievement) */}
-      <div className="mt-1 truncate text-[9px] text-[#cbb6e2]/85">
+      <div className="mt-0.5 truncate text-[8.5px] text-[#cbb6e2]/75">
         {hasRecord ? dateLabel || 'Musim lalu' : 'Top 10 mingguan'}
       </div>
     </div>

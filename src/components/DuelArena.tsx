@@ -825,8 +825,10 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         off.width = vw;
         off.height = VIRTUAL_H;
       }
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const targetW = Math.min(Math.round(w * dpr), 960);
+      const isCompactTouch =
+        w <= 900 || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+      const dpr = isCompactTouch ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+      const targetW = Math.min(Math.round(w * dpr), isCompactTouch ? 640 : 960);
       const targetH = Math.min(Math.round(h * dpr), Math.round((h / w) * targetW));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;

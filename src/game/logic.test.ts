@@ -5,6 +5,7 @@ import {
   COIN_MIN_HEIGHT,
   LOOT_MIN_HEIGHT,
   SAFE_OPENING_SEGMENTS,
+  SOUL_MIN_HEIGHT,
   attemptClimb,
   createInitialGameState,
   createInitialTree,
@@ -25,6 +26,32 @@ import {
   LeaderboardEntry,
   RushLeaderboardEntry,
 } from './types';
+import {
+  convertIdrToStars,
+  formatStars,
+  isValidStarsItemId,
+  isValidStarsItemType,
+  resolveItemStarsPrice,
+  sanitizeStarsConfig,
+} from './stars';
+import {
+  PROFILE_WALLPAPERS,
+  buildWallpaperFromCustomTheme,
+  canAffordWallpaper,
+  getAllWallpapers,
+  isWallpaperUnlocked,
+  sanitizeWallpaperBlueprint,
+} from './wallpapers';
+import {
+  DEFAULT_WEEKLY_MISSION,
+  WEEKLY_MISSION_MAX_EXP,
+  createEmptyWeeklyProgress,
+  evaluateWeeklyMission,
+  normalizeWeeklyProgress,
+  recordWeeklyRankedDuel,
+  recordWeeklySoloRun,
+  sanitizeWeeklyMissionConfig,
+} from './weeklyMission';
 import {
   CO_GM_MAX_BAN_HOURS,
   CO_GM_MAX_BAN_MS,
@@ -82,6 +109,7 @@ import {
   getCurrentSeasonKey,
   getSeasonRewardForRank,
   shouldReplaceSeasonalRecord,
+  toPositiveNumber,
 } from './seasons';
 import { getEmoteDef, isEmoteUnlocked } from './emotes';
 import {
@@ -869,23 +897,28 @@ test('GM-exclusive avatar skin is hidden from non-GM shops and blocked from non-
   assert.equal(isSkinUnlocked('gm_creator', [], true), true);
 });
 
-test('loot altitude gates: coins start at 15m and souls/snowflakes start at 50m', () => {
+test('loot altitude gates: coins start at 15m, snowflakes at 50m, and souls in crimson zone (120m+)', () => {
   assert.equal(COIN_MIN_HEIGHT, 15);
   assert.equal(LOOT_MIN_HEIGHT, 50);
+  assert.equal(SOUL_MIN_HEIGHT, 120);
+  assert.equal(getBiomeForHeight(SOUL_MIN_HEIGHT - 1) === 'crimson', false);
+  assert.equal(getBiomeForHeight(SOUL_MIN_HEIGHT), 'crimson');
 
-  const tree = createInitialTree(200, seededRng(2026), null, 'classic', 3, true, true);
+  const tree = createInitialTree(300, seededRng(2026), null, 'classic', 3, true, true);
   for (const seg of tree.segments) {
     if (seg.index < COIN_MIN_HEIGHT) {
       assert.equal(seg.coin, null, `coin must not spawn at ${seg.index}m`);
     }
     if (seg.index < LOOT_MIN_HEIGHT) {
       assert.equal(seg.snowflake, null, `snowflake must not spawn at ${seg.index}m`);
-      assert.equal(seg.soul, null, `soul must not spawn at ${seg.index}m`);
+    }
+    if (seg.index < SOUL_MIN_HEIGHT) {
+      assert.equal(seg.soul, null, `soul must not spawn below crimson zone at ${seg.index}m`);
     }
   }
   assert.ok(tree.segments.some((s) => s.index >= COIN_MIN_HEIGHT && s.coin !== null));
   assert.ok(tree.segments.some((s) => s.index >= LOOT_MIN_HEIGHT && s.snowflake !== null));
-  assert.ok(tree.segments.some((s) => s.index >= LOOT_MIN_HEIGHT && s.soul !== null));
+  assert.ok(tree.segments.some((s) => s.index >= SOUL_MIN_HEIGHT && s.soul !== null));
 });
 
 test('guild level tiers (1-10, 11-13, 14-15, 16-17, 18-19, 20+), steeper EXP curve, mission active, and help limits', () => {
@@ -2025,5 +2058,295 @@ test('AI custom monthly theme sanitizer, palette override, and pickupEnabled gat
   assert.equal(swapped.skyBottom, '#1ca3ec');
   assert.equal(swapped.leafLight, '#66d9e8');
   assert.equal(basePalette.skyTop, '#111111');
+});
+
+test('deriveSeasonalHistoryFromArchives tolerates numeric strings, trimmed UIDs, and map winner lists', () => {
+  assert.equal(toPositiveNumber('1', 1), 1);
+  assert.equal(toPositiveNumber('10.234', 1), 10);
+  assert.equal(toPositiveNumber('10234', 1), 10234);
+  assert.equal(toPositiveNumber('12310', 1000), 12310);
+  assert.equal(toPositiveNumber('', 1), null);
+  assert.equal(toPositiveNumber(null, 1), null);
+
+  const hist = deriveSeasonalHistoryFromArchives('u1', [
+    {
+      seasonKey: 'S20261225',
+      label: 'Musim 25 Des 2026',
+      resetAtMs: 0,
+      classicWinners: {
+        '0': {
+          uid: ' u1 ',
+          name: 'Hero',
+          rank: '1' as unknown as number,
+          value: '10500' as unknown as number,
+          mode: 'classic',
+          height: '185' as unknown as number,
+          bestCombo: '64' as unknown as number,
+          trophiesAwarded: 45,
+          coinsAwarded: 80,
+          crystalsAwarded: 8,
+        },
+      } as unknown as SeasonArchiveDoc['classicWinners'],
+      rushWinners: {
+        '0': {
+          uid: 'u1',
+          name: 'Hero',
+          rank: '2' as unknown as number,
+          value: '12310' as unknown as number,
+          mode: 'rush',
+          bestCombo: '52' as unknown as number,
+          trophiesAwarded: 32,
+          coinsAwarded: 55,
+          crystalsAwarded: 6,
+        },
+      } as unknown as SeasonArchiveDoc['rushWinners'],
+    },
+  ]);
+
+  assert.equal(hist.topBestRank, 1);
+  assert.equal(hist.top10Count, 2);
+  assert.equal(hist.topClassicBestRank, 1);
+  assert.equal(hist.topClassicBestScore, 10500);
+  assert.equal(hist.topClassicBestHeight, 185);
+  assert.equal(hist.topClassicBestCombo, 64);
+  assert.equal(hist.topClassicBestDate, '25 Des 2026');
+  assert.equal(hist.topRushBestRank, 2);
+  assert.equal(hist.topRushBestTimeMs, 12310);
+  assert.equal(hist.topRushBestCombo, 52);
+  assert.equal(hist.topRushBestDate, '25 Des 2026');
+});
+
+test('Telegram Stars config sanitization, rate conversion, and price override priority work cleanly', () => {
+  const cfg = sanitizeStarsConfig({
+    enabled: true,
+    idrPerStar: 10, // clamped to min 50
+    emotePrices: { joget: 25, bad$key: 99, clap: -5 },
+    nickStylePrices: { grad_royal_gold: 40 },
+  });
+  assert.equal(cfg.enabled, true);
+  assert.equal(cfg.idrPerStar, 50);
+  assert.deepEqual(cfg.emotePrices, { joget: 25 });
+  assert.deepEqual(cfg.nickStylePrices, { grad_royal_gold: 40 });
+
+  assert.equal(convertIdrToStars(15000, 300), 50);
+  assert.equal(convertIdrToStars(5000, 300), 17);
+  assert.equal(convertIdrToStars(0, 300), 0);
+
+  // Explicit override wins over emote map & auto conversion
+  assert.equal(
+    resolveItemStarsPrice({
+      itemType: 'emote',
+      itemId: 'joget',
+      priceIdr: 5000,
+      starsConfig: cfg,
+      explicitStars: 99,
+    }),
+    99
+  );
+  // Emote override map wins over auto conversion
+  assert.equal(
+    resolveItemStarsPrice({
+      itemType: 'emote',
+      itemId: 'joget',
+      priceIdr: 5000,
+      starsConfig: cfg,
+    }),
+    25
+  );
+  // Auto conversion fallback when no override is configured
+  assert.equal(
+    resolveItemStarsPrice({
+      itemType: 'skin',
+      itemId: 'iblis_merah',
+      priceIdr: 15000,
+      starsConfig: { enabled: true, idrPerStar: 300, emotePrices: {}, nickStylePrices: {} },
+    }),
+    50
+  );
+  assert.equal(formatStars(50), '50 ⭐');
+  assert.equal(isValidStarsItemId('iblis_merah'), true);
+  assert.equal(isValidStarsItemId('../evil'), false);
+  assert.equal(isValidStarsItemType('bundle'), true);
+  assert.equal(isValidStarsItemType('wallpaper'), true);
+  assert.equal(isValidStarsItemType('coins'), false);
+});
+
+test('profile wallpaper catalog has 5 featured player items (2 Soul + 3 QRIS/Stars) plus 1 GM-exclusive luxury wallpaper', () => {
+  const featured = PROFILE_WALLPAPERS.filter((w) => w.id !== 'default' && !w.gmOnly);
+  assert.equal(featured.length, 5);
+  const soulWps = featured.filter((w) => w.currency === 'souls');
+  const idrWps = featured.filter((w) => w.currency === 'idr');
+  assert.equal(soulWps.length, 2);
+  assert.equal(idrWps.length, 3);
+
+  // GM-exclusive luxury wallpaper hidden from player shop & blocked from non-GM/Executive unlock
+  const gmWps = PROFILE_WALLPAPERS.filter((w) => w.gmOnly);
+  assert.equal(gmWps.length, 1);
+  assert.equal(gmWps[0].id, 'gm_sovereign');
+  assert.equal(gmWps[0].rarity, 'legendary');
+  assert.equal(getAllWallpapers(false, false).some((w) => w.id === 'gm_sovereign'), false);
+  assert.equal(getAllWallpapers(false, true).some((w) => w.id === 'gm_sovereign'), true);
+  assert.equal(isWallpaperUnlocked('gm_sovereign', ['default', 'gm_sovereign'], false, false), false);
+  assert.equal(isWallpaperUnlocked('gm_sovereign', ['default'], false, true), false);
+  assert.equal(isWallpaperUnlocked('gm_sovereign', ['default'], true, false), true);
+
+  // Unlock & afford helpers
+  assert.equal(isWallpaperUnlocked('default', [], false, false), true);
+  assert.equal(isWallpaperUnlocked('soul_mist', ['default'], false, false), false);
+  assert.equal(isWallpaperUnlocked('soul_mist', ['default', 'soul_mist'], false, false), true);
+  assert.equal(isWallpaperUnlocked('sakura_moon', ['default'], true, false), true);
+  assert.equal(isWallpaperUnlocked('sakura_moon', ['default'], false, true), true);
+
+  assert.equal(canAffordWallpaper(soulWps[0], { souls: soulWps[0].price - 1 }), false);
+  assert.equal(canAffordWallpaper(soulWps[0], { souls: soulWps[0].price }), true);
+  assert.equal(canAffordWallpaper(idrWps[0], { souls: 99999 }), false);
+
+  // Sanitizer clamps scrimOpacity, rejects bad hex, preserves valid motif/particle/currency
+  const sanitized = sanitizeWallpaperBlueprint({
+    name: 'Aurora Roh',
+    description: 'Malam dingin berkilau.',
+    rarity: 'epic',
+    currency: 'souls',
+    price: 120,
+    skyTop: 'not-a-hex',
+    skyMid: '#123456',
+    skyBottom: '#654321',
+    accent: '#66d9e8',
+    borderColor: 'bad',
+    scrimOpacity: 0.99,
+    motif: 'spirit_torii',
+    particle: 'wisps',
+  });
+  assert.equal(sanitized.name, 'Aurora Roh');
+  assert.equal(sanitized.currency, 'souls');
+  assert.equal(sanitized.price, 120);
+  assert.equal(sanitized.skyMid, '#123456');
+  assert.equal(sanitized.skyBottom, '#654321');
+  assert.match(sanitized.skyTop, /^#[0-9a-f]{6}$/);
+  assert.match(sanitized.borderColor, /^#[0-9a-f]{6}$/);
+  assert.ok(sanitized.scrimOpacity <= 0.72);
+  assert.equal(sanitized.motif, 'spirit_torii');
+  assert.equal(sanitized.particle, 'wisps');
+
+  // Theme -> Wallpaper conversion keeps colors & creates valid blueprint
+  const fromTheme = buildWallpaperFromCustomTheme({
+    title: 'Festival Lentera',
+    description: 'Lentera emas terbang di malam hangat.',
+    skyTop: '#1a0b2e',
+    skyMid: '#4c1d57',
+    skyBottom: '#9b3d4a',
+    accent: '#ffd43b',
+    particle: 'embers',
+  });
+  assert.ok(fromTheme.name.length > 0);
+  assert.equal(fromTheme.skyTop, '#1a0b2e');
+  assert.equal(fromTheme.skyMid, '#4c1d57');
+  assert.equal(fromTheme.skyBottom, '#9b3d4a');
+  assert.equal(fromTheme.accent, '#ffd43b');
+  assert.equal(fromTheme.particle, 'embers');
+  assert.equal(fromTheme.sourceThemeTitle, 'Festival Lentera');
+
+  // Telegram Stars wallpaper override priority
+  const starsCfg = sanitizeStarsConfig({
+    enabled: true,
+    idrPerStar: 300,
+    emotePrices: {},
+    nickStylePrices: {},
+    wallpaperPrices: { sakura_moon: 35 },
+  });
+  assert.equal(
+    resolveItemStarsPrice({
+      itemType: 'wallpaper',
+      itemId: 'sakura_moon',
+      priceIdr: 12000,
+      starsConfig: starsCfg,
+    }),
+    35
+  );
+  assert.equal(
+    resolveItemStarsPrice({
+      itemType: 'wallpaper',
+      itemId: 'golden_pagoda',
+      priceIdr: 15000,
+      starsConfig: starsCfg,
+    }),
+    50
+  );
+});
+
+test('weekly mission config sanitizer clamps EXP cap, validates reward items, and handles progress/rollover', () => {
+  // Clamps rewardExp to Firestore Owner single-write limit (2000) and invalid item clears rewardItemType
+  const sanitized = sanitizeWeeklyMissionConfig({
+    enabled: true,
+    type: 'total_meters',
+    targetValue: 1000,
+    rewardExp: 99999,
+    rewardSouls: 150,
+    rewardItemType: 'wallpaper',
+    rewardItemId: 'bad id with spaces',
+  });
+  assert.equal(sanitized.rewardExp, WEEKLY_MISSION_MAX_EXP);
+  assert.equal(sanitized.rewardItemType, 'none');
+  assert.equal(sanitized.rewardItemId, null);
+
+  // Valid bonus item stays intact
+  const withEmote = sanitizeWeeklyMissionConfig({
+    ...DEFAULT_WEEKLY_MISSION,
+    rewardItemType: 'emote',
+    rewardItemId: 'laugh',
+  });
+  assert.equal(withEmote.rewardItemType, 'emote');
+  assert.equal(withEmote.rewardItemId, 'laugh');
+
+  // Cumulative meters across multiple runs (500 + 500 = 1000)
+  const season = '2026-W52';
+  let p = createEmptyWeeklyProgress(season, sanitized, 1000);
+  p = recordWeeklySoloRun(p, sanitized, season, { mode: 'classic', height: 500, timeMs: 12000, outcome: 'gameover' }, 2000);
+  assert.equal(p.totalMeters, 500);
+  assert.equal(evaluateWeeklyMission(p, sanitized).completed, false);
+  p = recordWeeklySoloRun(p, sanitized, season, { mode: 'classic', height: 500, timeMs: 15000, outcome: 'gameover' }, 3000);
+  assert.equal(p.totalMeters, 1000);
+  assert.equal(evaluateWeeklyMission(p, sanitized).completed, true);
+
+  // Season rollover resets progress cleanly
+  const rolled = normalizeWeeklyProgress(p, '2027-W01', sanitized, 4000);
+  assert.equal(rolled.totalMeters, 0);
+  assert.equal(rolled.claimed, false);
+  assert.equal(rolled.seasonKey, '2027-W01');
+
+  // Ranked win streak increments on win, resets currentStreak on loss, keeps bestStreak
+  const streakCfg = sanitizeWeeklyMissionConfig({
+    enabled: true,
+    type: 'ranked_win_streak',
+    targetValue: 3,
+    rewardExp: 800,
+    rewardSouls: 50,
+  });
+  let sp = createEmptyWeeklyProgress(season, streakCfg, 1000);
+  sp = recordWeeklyRankedDuel(sp, streakCfg, season, true, 1100);
+  sp = recordWeeklyRankedDuel(sp, streakCfg, season, true, 1200);
+  sp = recordWeeklyRankedDuel(sp, streakCfg, season, false, 1300);
+  assert.equal(sp.currentStreak, 0);
+  assert.equal(sp.bestStreak, 2);
+  assert.equal(evaluateWeeklyMission(sp, streakCfg).completed, false);
+  sp = recordWeeklyRankedDuel(sp, streakCfg, season, true, 1400);
+  sp = recordWeeklyRankedDuel(sp, streakCfg, season, true, 1500);
+  sp = recordWeeklyRankedDuel(sp, streakCfg, season, true, 1600);
+  assert.equal(sp.bestStreak, 3);
+  assert.equal(evaluateWeeklyMission(sp, streakCfg).completed, true);
+
+  // Kilat rush target time mission
+  const rushCfg = sanitizeWeeklyMissionConfig({
+    enabled: true,
+    type: 'rush_target_time',
+    targetValue: 22,
+    rewardExp: 500,
+    rewardSouls: 30,
+  });
+  let rp = createEmptyWeeklyProgress(season, rushCfg, 1000);
+  rp = recordWeeklySoloRun(rp, rushCfg, season, { mode: 'rush', height: 200, timeMs: 25000, outcome: 'victory' }, 1100);
+  assert.equal(evaluateWeeklyMission(rp, rushCfg).completed, false);
+  rp = recordWeeklySoloRun(rp, rushCfg, season, { mode: 'rush', height: 200, timeMs: 21400, outcome: 'victory' }, 1200);
+  assert.equal(evaluateWeeklyMission(rp, rushCfg).completed, true);
 });
 

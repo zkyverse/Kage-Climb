@@ -38,10 +38,24 @@ import {
   SeasonalThemeId,
 } from '../game/events';
 import { sanitizeCustomThemeBlueprint } from '../game/themeBlueprint';
+import { sanitizeStarsConfig } from '../game/stars';
+import {
+  WeeklyMissionConfig,
+  WeeklyMissionProgress,
+  evaluateWeeklyMission,
+  sanitizeWeeklyMissionConfig,
+  saveWeeklyProgressLocal,
+} from '../game/weeklyMission';
 import { expRequiredForAccountLevel, getAccountLevelInfo } from '../game/levels';
 import { expRequiredForGuildLevel } from '../game/guild';
 import { getBiomeForHeight } from '../game/logic';
 import { NickStyleDef, getNickStyleDef, isNickStyleUnlocked } from '../game/nickStyles';
+import {
+  ProfileWallpaperDef,
+  getProfileWallpaper,
+  isWallpaperUnlocked,
+  sanitizeWallpaperBlueprint,
+} from '../game/wallpapers';
 import { CO_GM_MAX_BAN_MS, GAME_MASTER_EMAIL, SpecialTitleId, getTitleRank, isValidSpecialTitle } from '../game/ranks';
 import {
   SeasonArchiveDoc,
@@ -117,7 +131,7 @@ export interface RedeemCodeDoc {
   createdAtMs: number;
 }
 
-export type QrisItemType = 'emote' | 'skin' | 'nick_style' | 'bundle';
+export type QrisItemType = 'emote' | 'skin' | 'nick_style' | 'bundle' | 'wallpaper';
 
 export interface QrisOrderDoc {
   id: string;
@@ -275,6 +289,10 @@ export function subscribeGlobalEvents(
         gmHideLevel: Boolean(d.gmHideLevel),
         skinPricing,
         shopBundles,
+        starsConfig: d.starsConfig ? sanitizeStarsConfig(d.starsConfig) : null,
+        weeklyMission: d.weeklyMission
+          ? sanitizeWeeklyMissionConfig(d.weeklyMission as Partial<WeeklyMissionConfig>)
+          : null,
         botConfig,
         bioEnabled: Boolean(d.bioEnabled),
         snowResetEpoch: Number.isFinite(Number(d.snowResetEpoch))
@@ -322,6 +340,8 @@ export async function updateGlobalEvents(
     gmHideLevel: Boolean(next.gmHideLevel),
     skinPricing: next.skinPricing ?? null,
     shopBundles: next.shopBundles ?? null,
+    starsConfig: next.starsConfig ? sanitizeStarsConfig(next.starsConfig) : null,
+    weeklyMission: next.weeklyMission ? sanitizeWeeklyMissionConfig(next.weeklyMission) : null,
     botConfig: next.botConfig
       ? {
           enabled: Boolean(next.botConfig.enabled),
@@ -336,6 +356,50 @@ export async function updateGlobalEvents(
     bioEnabled: Boolean(next.bioEnabled),
     snowResetEpoch: Math.max(0, Math.min(100000, Math.floor(Number(next.snowResetEpoch ?? 0)) || 0)),
   });
+}
+
+export async function createTelegramStarsInvoice(params: {
+  itemType: QrisItemType;
+  itemId: string;
+  isGift?: boolean;
+  recipientUid?: string;
+}): Promise<{ invoiceUrl: string; orderId: string; amountStars: number; itemName: string }> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Masuk akun dulu untuk membeli dengan Telegram Stars.');
+  }
+  const idToken = await user.getIdToken();
+  const res = await fetch('/api/telegram/stars/invoice', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      itemType: params.itemType,
+      itemId: params.itemId,
+      ...(params.isGift && params.recipientUid
+        ? { isGift: true, recipientUid: params.recipientUid }
+        : {}),
+    }),
+  });
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    error?: string;
+    invoiceUrl?: string;
+    orderId?: string;
+    amountStars?: number;
+    itemName?: string;
+  } | null;
+  if (!res.ok || !data?.ok || !data.invoiceUrl || !data.orderId) {
+    throw new Error(data?.error || 'Gagal membuat tagihan Telegram Stars.');
+  }
+  return {
+    invoiceUrl: data.invoiceUrl,
+    orderId: data.orderId,
+    amountStars: Number(data.amountStars || 1),
+    itemName: String(data.itemName || 'Item'),
+  };
 }
 
 // ============================================================
@@ -1139,7 +1203,12 @@ export async function redeemCodeForPlayer(
 function mapQrisOrderDoc(id: string, data: Record<string, unknown>): QrisOrderDoc {
   const rawType = String(data.itemType || 'emote');
   const itemType: QrisItemType =
-    rawType === 'skin' || rawType === 'nick_style' || rawType === 'bundle' ? rawType : 'emote';
+    rawType === 'skin' ||
+    rawType === 'nick_style' ||
+    rawType === 'bundle' ||
+    rawType === 'wallpaper'
+      ? rawType
+      : 'emote';
   const itemId = String(data.itemId || data.emoteId || 'wave');
   const itemName = String(data.itemName || data.emoteName || 'Item QRIS');
   return {
@@ -1299,6 +1368,11 @@ export async function approveQrisOrder(order: QrisOrderDoc): Promise<void> {
       ? (data.ownedNickStyles as string[]).filter((e) => typeof e === 'string')
       : ['default'];
     updatePayload.ownedNickStyles = Array.from(new Set([...cur, 'default', order.itemId]));
+  } else if (order.itemType === 'wallpaper') {
+    const cur = Array.isArray(data.ownedWallpapers)
+      ? (data.ownedWallpapers as string[]).filter((e) => typeof e === 'string')
+      : ['default'];
+    updatePayload.ownedWallpapers = Array.from(new Set([...cur, 'default', order.itemId]));
   } else {
     const cur = Array.isArray(data.ownedEmotes)
       ? (data.ownedEmotes as string[]).filter((e) => typeof e === 'string')
@@ -1541,18 +1615,29 @@ export async function executeWeeklySeasonReset(
     }
   }
 
+  const wrapStepError = (stage: string, err: unknown): Error => {
+    const raw = err instanceof Error ? err.message : String(err);
+    return new Error(`[${stage}] ${raw}`);
+  };
+
   // Must include where('score', '>=', 1) to satisfy Firestore rule: allow list: if resource.data.score >= 1;
-  const [classicSnap, rushSnap] = await Promise.all([
-    getDocs(
-      query(
-        collection(db, 'scores_classic'),
-        where('score', '>=', 1),
-        orderBy('score', 'desc'),
-        limit(500)
-      )
-    ),
-    getDocs(query(collection(db, 'scores_rush'), where('height', '==', 80), limit(500))),
-  ]);
+  let classicSnap;
+  let rushSnap;
+  try {
+    [classicSnap, rushSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'scores_classic'),
+          where('score', '>=', 1),
+          orderBy('score', 'desc'),
+          limit(500)
+        )
+      ),
+      getDocs(query(collection(db, 'scores_rush'), where('height', '==', 80), limit(500))),
+    ]);
+  } catch (err) {
+    throw wrapStepError('baca skor', err);
+  }
 
   const classicByUid = new Map<string, { id: string; data: Record<string, unknown> }>();
   for (const d of classicSnap.docs) {
@@ -1581,11 +1666,32 @@ export async function executeWeeklySeasonReset(
     (a, b) => Number(a.data.timeMs || 999999) - Number(b.data.timeMs || 999999)
   );
 
+  const classicTop = classicSorted.slice(0, 10);
+  const rushTop = rushSorted.slice(0, 10);
+
+  // Check existing season_claims docs first so re-resetting in the same week
+  // never resets an already-claimed reward or fails on update rules.
+  const claimIds = [
+    ...classicTop.map((row) => `${seasonKey}_classic_${String(row.data.uid || row.id)}`),
+    ...rushTop.map((row) => `${seasonKey}_rush_${String(row.data.uid || row.id)}`),
+  ];
+  const existingClaimIds = new Set<string>();
+  await Promise.all(
+    claimIds.map(async (claimId) => {
+      try {
+        const snap = await getDoc(doc(db, 'season_claims', claimId));
+        if (snap.exists()) existingClaimIds.add(claimId);
+      } catch {
+        // If read fails, let the batch commit surface the exact permission error.
+      }
+    })
+  );
+
   const classicWinners: SeasonArchiveWinner[] = [];
   const rushWinners: SeasonArchiveWinner[] = [];
   const mainBatch = writeBatch(db);
 
-  classicSorted.slice(0, 10).forEach((row, idx) => {
+  classicTop.forEach((row, idx) => {
     const rank = idx + 1;
     const reward = getSeasonRewardForRank(rank);
     const uid = String(row.data.uid || row.id);
@@ -1596,29 +1702,33 @@ export async function executeWeeklySeasonReset(
       rank,
       value: Number(row.data.score || 0),
       mode: 'classic',
+      height: row.data.height !== undefined ? Number(row.data.height || 0) : null,
+      bestCombo: row.data.bestCombo !== undefined ? Number(row.data.bestCombo || 0) : null,
       trophiesAwarded: reward.trophies,
       coinsAwarded: reward.coins,
       crystalsAwarded: reward.crystals,
       expAwarded: reward.exp,
     });
     const claimId = `${seasonKey}_classic_${uid}`;
-    mainBatch.set(doc(db, 'season_claims', claimId), {
-      seasonKey,
-      seasonLabel,
-      uid,
-      mode: 'classic',
-      rank,
-      value: Number(row.data.score || 0),
-      trophies: reward.trophies,
-      coins: reward.coins,
-      crystals: reward.crystals,
-      exp: reward.exp,
-      claimed: false,
-      createdAtMs: now,
-    });
+    if (!existingClaimIds.has(claimId)) {
+      mainBatch.set(doc(db, 'season_claims', claimId), {
+        seasonKey,
+        seasonLabel,
+        uid,
+        mode: 'classic',
+        rank,
+        value: Number(row.data.score || 0),
+        trophies: reward.trophies,
+        coins: reward.coins,
+        crystals: reward.crystals,
+        exp: reward.exp,
+        claimed: false,
+        createdAtMs: now,
+      });
+    }
   });
 
-  rushSorted.slice(0, 10).forEach((row, idx) => {
+  rushTop.forEach((row, idx) => {
     const rank = idx + 1;
     const reward = getSeasonRewardForRank(rank);
     const uid = String(row.data.uid || row.id);
@@ -1629,26 +1739,29 @@ export async function executeWeeklySeasonReset(
       rank,
       value: Number(row.data.timeMs || 0),
       mode: 'rush',
+      bestCombo: row.data.bestCombo !== undefined ? Number(row.data.bestCombo || 0) : null,
       trophiesAwarded: reward.trophies,
       coinsAwarded: reward.coins,
       crystalsAwarded: reward.crystals,
       expAwarded: reward.exp,
     });
     const claimId = `${seasonKey}_rush_${uid}`;
-    mainBatch.set(doc(db, 'season_claims', claimId), {
-      seasonKey,
-      seasonLabel,
-      uid,
-      mode: 'rush',
-      rank,
-      value: Number(row.data.timeMs || 0),
-      trophies: reward.trophies,
-      coins: reward.coins,
-      crystals: reward.crystals,
-      exp: reward.exp,
-      claimed: false,
-      createdAtMs: now,
-    });
+    if (!existingClaimIds.has(claimId)) {
+      mainBatch.set(doc(db, 'season_claims', claimId), {
+        seasonKey,
+        seasonLabel,
+        uid,
+        mode: 'rush',
+        rank,
+        value: Number(row.data.timeMs || 0),
+        trophies: reward.trophies,
+        coins: reward.coins,
+        crystals: reward.crystals,
+        exp: reward.exp,
+        claimed: false,
+        createdAtMs: now,
+      });
+    }
   });
 
   const archive: SeasonArchiveDoc = {
@@ -1659,24 +1772,36 @@ export async function executeWeeklySeasonReset(
     rushWinners,
   };
   mainBatch.set(doc(db, 'season_archives', seasonKey), archive);
-  await mainBatch.commit();
+  try {
+    await mainBatch.commit();
+  } catch (err) {
+    throw wrapStepError('arsip & klaim', err);
+  }
   invalidateSeasonArchivesCache();
 
   // Clear scores in chunks of <= 400 writes (safe under Firestore's 500-op batch cap)
   const deleteRefs = [...classicSnap.docs.map((d) => d.ref), ...rushSnap.docs.map((d) => d.ref)];
-  for (let i = 0; i < deleteRefs.length; i += 400) {
-    const delBatch = writeBatch(db);
-    for (const ref of deleteRefs.slice(i, i + 400)) {
-      delBatch.delete(ref);
+  try {
+    for (let i = 0; i < deleteRefs.length; i += 400) {
+      const delBatch = writeBatch(db);
+      for (const ref of deleteRefs.slice(i, i + 400)) {
+        delBatch.delete(ref);
+      }
+      await delBatch.commit();
     }
-    await delBatch.commit();
+  } catch (err) {
+    throw wrapStepError('hapus skor', err);
   }
 
   // Save lastResetSeasonKey so weekly auto-reset & GM reminder stay synced
-  await updateGlobalEvents({
-    ...currentEvents,
-    lastResetSeasonKey: seasonKey,
-  });
+  try {
+    await updateGlobalEvents({
+      ...currentEvents,
+      lastResetSeasonKey: seasonKey,
+    });
+  } catch (err) {
+    throw wrapStepError('simpan musim', err);
+  }
 
   // Automatically post winner summary news when at least one winner exists (non-fatal)
   if (classicWinners.length > 0 || rushWinners.length > 0) {
@@ -2171,4 +2296,222 @@ export async function equipNickStyle(
   });
   return { equippedNickStyle: def.id };
 }
+
+// ============================================================
+// PROFILE CARD WALLPAPERS (Custom AI Studio + Soul/QRIS/Stars Shop)
+// ============================================================
+
+export function subscribeCustomWallpapers(
+  cb: (items: ProfileWallpaperDef[]) => void
+): () => void {
+  const q = query(collection(db, 'custom_wallpapers'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ProfileWallpaperDef[] = [];
+      for (const d of snap.docs) {
+        const sanitized = sanitizeWallpaperBlueprint({ ...d.data(), id: d.id });
+        list.push(sanitized);
+      }
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export async function saveCustomWallpaper(wp: ProfileWallpaperDef): Promise<ProfileWallpaperDef> {
+  const sanitized = sanitizeWallpaperBlueprint(wp);
+  await setDoc(doc(db, 'custom_wallpapers', sanitized.id), {
+    id: sanitized.id,
+    name: sanitized.name,
+    description: sanitized.description,
+    rarity: sanitized.rarity,
+    rarityLabel: sanitized.rarityLabel,
+    rarityColor: sanitized.rarityColor,
+    currency: sanitized.currency,
+    price: sanitized.price,
+    priceStars: sanitized.priceStars ?? null,
+    skyTop: sanitized.skyTop,
+    skyMid: sanitized.skyMid,
+    skyBottom: sanitized.skyBottom,
+    accent: sanitized.accent,
+    borderColor: sanitized.borderColor,
+    scrimOpacity: sanitized.scrimOpacity,
+    motif: sanitized.motif,
+    particle: sanitized.particle,
+    active: sanitized.active !== false,
+    sourceThemeTitle: sanitized.sourceThemeTitle ?? null,
+    updatedAt: serverTimestamp(),
+  });
+  return sanitized;
+}
+
+export async function toggleCustomWallpaperActive(
+  wallpaperId: string,
+  active: boolean
+): Promise<void> {
+  await updateDoc(doc(db, 'custom_wallpapers', wallpaperId), {
+    active,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteCustomWallpaper(wallpaperId: string): Promise<void> {
+  await deleteDoc(doc(db, 'custom_wallpapers', wallpaperId));
+}
+
+export async function buyProfileWallpaper(
+  profile: PlayerProfile,
+  wp: ProfileWallpaperDef,
+  isExecutive = false
+): Promise<Partial<PlayerProfile>> {
+  const owned = profile.ownedWallpapers ?? ['default'];
+  if (isWallpaperUnlocked(wp.id, owned, profile.isGameMaster, isExecutive)) {
+    return equipProfileWallpaper(profile, wp.id, isExecutive);
+  }
+  if (wp.currency === 'idr') {
+    throw new Error('Wallpaper ini dibeli melalui QRIS atau Telegram Stars.');
+  }
+  let souls = profile.souls ?? 0;
+  if (wp.currency === 'souls') {
+    if (souls < wp.price) throw new Error(`Soul kurang! Butuh ${wp.price} Soul.`);
+    souls -= wp.price;
+  }
+  const ownedWallpapers = Array.from(new Set([...owned, 'default', wp.id]));
+  try {
+    await updateDoc(doc(db, 'users', profile.uid, 'public', 'profile'), {
+      souls,
+      ownedWallpapers,
+      equippedWallpaper: wp.id,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (e) {
+    const raw = e instanceof Error ? e.message : '';
+    if (/permission|insufficient/i.test(raw)) {
+      throw new Error(
+        'Izin Firestore ditolak (missing permission). Pastikan isi firestore.rules terbaru (yang sudah menambahkan ownedWallpapers & equippedWallpaper di isValidUserPublic) sudah disalin & di-Publish di Firebase Console.'
+      );
+    }
+    throw e;
+  }
+  return { souls, ownedWallpapers, equippedWallpaper: wp.id };
+}
+
+export async function equipProfileWallpaper(
+  profile: PlayerProfile,
+  wallpaperId: string,
+  isExecutive = false
+): Promise<Partial<PlayerProfile>> {
+  const def = getProfileWallpaper(wallpaperId);
+  const owned = profile.ownedWallpapers ?? ['default'];
+  if (!isWallpaperUnlocked(def.id, owned, profile.isGameMaster, isExecutive)) {
+    throw new Error('Wallpaper belum dimiliki.');
+  }
+  try {
+    await updateDoc(doc(db, 'users', profile.uid, 'public', 'profile'), {
+      equippedWallpaper: def.id,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (e) {
+    const raw = e instanceof Error ? e.message : '';
+    if (/permission|insufficient/i.test(raw)) {
+      throw new Error(
+        'Izin Firestore ditolak (missing permission). Pastikan isi firestore.rules terbaru (yang sudah menambahkan ownedWallpapers & equippedWallpaper di isValidUserPublic) sudah disalin & di-Publish di Firebase Console.'
+      );
+    }
+    throw e;
+  }
+  return { equippedWallpaper: def.id };
+}
+
+export async function claimWeeklyMissionReward(
+  profile: PlayerProfile,
+  rawConfig: WeeklyMissionConfig,
+  progress: WeeklyMissionProgress
+): Promise<{ patch: Partial<PlayerProfile>; progress: WeeklyMissionProgress; summary: string }> {
+  const cfg = sanitizeWeeklyMissionConfig(rawConfig);
+  if (!cfg.enabled) throw new Error('Misi mingguan sedang dinonaktifkan.');
+  if (progress.claimed) throw new Error('Hadiah misi minggu ini sudah diklaim.');
+  const evalRes = evaluateWeeklyMission(progress, cfg);
+  if (!evalRes.completed) {
+    throw new Error('Target misi mingguan belum tercapai.');
+  }
+
+  const nextExp = Math.max(0, Math.floor((profile.accountExp || 0) + cfg.rewardExp));
+  const nextLevel = getAccountLevelInfo(nextExp).level;
+  const nextSouls = Math.max(0, Math.floor((profile.souls || 0) + cfg.rewardSouls));
+
+  const patch: Partial<PlayerProfile> = {
+    accountExp: nextExp,
+    accountLevel: nextLevel,
+    souls: nextSouls,
+  };
+  const updatePayload: Record<string, unknown> = {
+    accountExp: nextExp,
+    accountLevel: nextLevel,
+    souls: nextSouls,
+    updatedAt: serverTimestamp(),
+  };
+
+  const parts: string[] = [];
+  if (cfg.rewardExp > 0) parts.push(`+${cfg.rewardExp.toLocaleString('id-ID')} EXP`);
+  if (cfg.rewardSouls > 0) parts.push(`+${cfg.rewardSouls.toLocaleString('id-ID')} Soul`);
+
+  if (cfg.rewardItemType !== 'none' && cfg.rewardItemId) {
+    const id = cfg.rewardItemId;
+    if (cfg.rewardItemType === 'skin') {
+      const owned = Array.from(new Set([...(profile.ownedSkins ?? ['default']), 'default', id]));
+      patch.ownedSkins = owned;
+      updatePayload.ownedSkins = owned;
+      parts.push(`Skin (${id})`);
+    } else if (cfg.rewardItemType === 'wallpaper') {
+      const owned = Array.from(
+        new Set([...(profile.ownedWallpapers ?? ['default']), 'default', id])
+      );
+      patch.ownedWallpapers = owned;
+      updatePayload.ownedWallpapers = owned;
+      parts.push(`Wallpaper (${getProfileWallpaper(id).name})`);
+    } else if (cfg.rewardItemType === 'nick_style') {
+      const owned = Array.from(
+        new Set([...(profile.ownedNickStyles ?? ['default']), 'default', id])
+      );
+      patch.ownedNickStyles = owned;
+      updatePayload.ownedNickStyles = owned;
+      parts.push(`Gaya Nick (${getNickStyleDef(id).name})`);
+    } else if (cfg.rewardItemType === 'emote') {
+      const emId = id as EmoteId;
+      const owned = Array.from(new Set([...(profile.ownedEmotes ?? ['wave']), 'wave', emId]));
+      patch.ownedEmotes = owned;
+      updatePayload.ownedEmotes = owned;
+      const def = getEmoteDef(emId);
+      parts.push(`Emote (${def?.shortLabel || id})`);
+    }
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', profile.uid, 'public', 'profile'), updatePayload);
+  } catch (e) {
+    const raw = e instanceof Error ? e.message : '';
+    if (/permission|insufficient/i.test(raw)) {
+      throw new Error(
+        'Izin Firestore ditolak (missing permission). Pastikan isi firestore.rules terbaru (yang sudah berisi weeklyMission & ownedEmotes) sudah di-Publish di Firebase Console.'
+      );
+    }
+    throw e;
+  }
+
+  const nextProgress: WeeklyMissionProgress = {
+    ...progress,
+    claimed: true,
+    updatedAtMs: Date.now(),
+  };
+  saveWeeklyProgressLocal(profile.uid, nextProgress);
+
+  return {
+    patch,
+    progress: nextProgress,
+    summary: parts.join(' · ') || 'Hadiah berhasil diklaim!',
+  };
+}
+
 

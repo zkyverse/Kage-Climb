@@ -386,8 +386,13 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                             </button>
                             {renderPlayerTitle(entry)}
                           </td>
-                          <td className="font-pixel tabular-nums py-2.5 pr-2 text-right text-[11px] text-[#ffe066]">
-                            {entry.score}
+                          <td className="tabular-nums py-2.5 pr-2 text-right">
+                            <div className="font-pixel text-[11px] text-[#ffe066]">
+                              {entry.score}
+                            </div>
+                            <div className="text-[9px] font-semibold text-[#cbb9d9]">
+                              {entry.height}m
+                            </div>
                           </td>
                           <td className="tabular-nums py-2.5 pl-2 text-right text-[#ff922b]">
                             {entry.bestCombo}
@@ -406,8 +411,11 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                     <span className="font-pixel tabular-nums text-[11px] text-[#ffe066]">
                       {classicEntries[myClassicIdx].score}
                     </span>
-                    <span className="text-[10px] text-[#ff922b]">
-                      Kombo {classicEntries[myClassicIdx].bestCombo}
+                    <span className="text-[9.5px] text-[#cbb9d9]">
+                      {classicEntries[myClassicIdx].height}m ·{' '}
+                      <span className="text-[#ff922b]">
+                        Kombo {classicEntries[myClassicIdx].bestCombo}
+                      </span>
                     </span>
                   </div>
                 )}

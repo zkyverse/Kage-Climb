@@ -143,6 +143,7 @@ export interface NinjaSkinDef {
 export interface SkinPriceOverride {
   currency?: SkinCurrency;
   price?: number;
+  priceStars?: number | null;
   discountPrice?: number | null;
   discountEnabled?: boolean;
   active?: boolean;
@@ -155,6 +156,7 @@ export interface ResolvedSkinPricing {
   currency: SkinCurrency;
   originalPrice: number;
   finalPrice: number;
+  priceStars?: number | null;
   hasDiscount: boolean;
   discountPercent: number;
   active: boolean;
@@ -171,6 +173,7 @@ export interface ShopBundleDef {
   currency: SkinCurrency;
   originalPrice: number;
   finalPrice: number;
+  priceStars?: number | null;
   badge?: string;
   description?: string;
   active: boolean;
@@ -1301,10 +1304,16 @@ export function resolveSkinPricing(
       ? Math.max(1, Math.min(99, Math.round(((basePrice - finalPrice) / basePrice) * 100)))
       : 0;
 
+  const priceStars =
+    typeof ov?.priceStars === 'number' && Number.isFinite(ov.priceStars) && ov.priceStars >= 1
+      ? Math.min(100000, Math.floor(ov.priceStars))
+      : null;
+
   return {
     currency,
     originalPrice: currency === 'free' ? 0 : basePrice,
     finalPrice,
+    priceStars,
     hasDiscount,
     discountPercent,
     active,

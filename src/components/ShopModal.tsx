@@ -26,24 +26,42 @@ import {
 import { drawNinjaSprite } from '../game/sprites';
 import { PlayerProfile } from '../services/authService';
 import {
+  ProfileWallpaperDef,
+  canAffordWallpaper,
+  getAllWallpapers,
+  isWallpaperUnlocked,
+} from '../game/wallpapers';
+import {
   QrisOrderDoc,
   buyNickStyle,
   buyNinjaSkin,
+  buyProfileWallpaper,
   equipNickStyle,
   equipNinjaSkin,
+  equipProfileWallpaper,
   redeemCodeForPlayer,
 } from '../services/economyService';
+import {
+  StarsConfig,
+  formatStars,
+  resolveItemStarsPrice,
+  sanitizeStarsConfig,
+} from '../game/stars';
+import { canUseTelegramStars } from '../game/telegram';
 import { QrisTargetItem } from './EmoteBar';
 import { GiftModal, GiftTargetPayload } from './GiftModal';
+import { ProfileWallpaperBackdrop } from './ProfileWallpaperBackdrop';
 import { StyledNickname } from './StyledNickname';
 
 interface ShopModalProps {
   profile: PlayerProfile | null;
   isCoGm?: boolean;
   customSkins?: NinjaSkinDef[];
+  customWallpapers?: ProfileWallpaperDef[];
   myQrisOrders?: QrisOrderDoc[];
   skinPricing?: Record<string, SkinPriceOverride> | null;
   shopBundles?: ShopBundleDef[] | null;
+  starsConfig?: StarsConfig | null;
   tokenLabel?: string;
   snowActive?: boolean;
   seasonalActive?: boolean;
@@ -133,9 +151,11 @@ function currencyColor(currency: NinjaSkinDef['currency']): string {
 export const ShopModal: React.FC<ShopModalProps> = ({
   profile,
   isCoGm = false,
+  customWallpapers: _customWallpapers = [],
   myQrisOrders = [],
   skinPricing = null,
   shopBundles = null,
+  starsConfig = null,
   tokenLabel = 'Token',
   snowActive = false,
   seasonalActive = false,
@@ -147,12 +167,29 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   onRequireLogin,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'skins' | 'nickstyles' | 'emotes'>('skins');
+  const [tab, setTab] = useState<'skins' | 'wallpapers' | 'nickstyles' | 'emotes'>('skins');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [redeemInput, setRedeemInput] = useState('');
   const [redeeming, setRedeeming] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [giftTarget, setGiftTarget] = useState<GiftTargetPayload | null>(null);
+  const normalizedStars = sanitizeStarsConfig(starsConfig);
+  const showStarsPrice = canUseTelegramStars() && normalizedStars.enabled;
+  const formatStarsHint = (
+    itemType: 'emote' | 'skin' | 'nick_style' | 'bundle' | 'wallpaper',
+    itemId: string,
+    priceIdr: number,
+    explicitStars?: number | null
+  ) =>
+    formatStars(
+      resolveItemStarsPrice({
+        itemType,
+        itemId,
+        priceIdr,
+        starsConfig: normalizedStars,
+        explicitStars,
+      })
+    );
 
   const coins = profile?.coins ?? 0;
   const crystals = profile?.crystals ?? 0;
@@ -164,13 +201,22 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   const ownedSkins = profile?.ownedSkins ?? ['default'];
   const ownedEmotes = profile?.ownedEmotes ?? ['wave'];
   const ownedNickStyles = profile?.ownedNickStyles ?? ['default'];
+  const ownedWallpapers = profile?.ownedWallpapers ?? ['default'];
   const equippedSkin: NinjaSkinId = profile?.equippedSkin ?? 'default';
   const equippedNickStyle = profile?.equippedNickStyle ?? 'default';
+  const equippedWallpaper = profile?.equippedWallpaper ?? 'default';
   const isGM = Boolean(profile?.isGameMaster);
   const isExecutive = !isGM && Boolean(isCoGm);
   const hasShopAllAccess = isGM || isExecutive;
 
   const allSkins = getAllSkins(false, isGM);
+  const catalogWallpapers = getAllWallpapers(false, isGM).filter((w) => {
+    if (w.gmOnly) return isGM;
+    if (w.active === false && !ownedWallpapers.includes(w.id) && equippedWallpaper !== w.id && !hasShopAllAccess) {
+      return false;
+    }
+    return true;
+  });
   const gmExclusiveSkin = isGM ? allSkins.find((s) => s.gmOnly) ?? null : null;
   const activeBundles = getEffectiveBundles(shopBundles, false);
 
@@ -246,6 +292,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         itemName: skin.name,
         description: skin.description,
         priceIdr: pricing.finalPrice,
+        priceStars: pricing.priceStars ?? null,
         originalPriceIdr: pricing.hasDiscount ? pricing.originalPrice : undefined,
         discountPercent: pricing.hasDiscount ? pricing.discountPercent : undefined,
         previewNode: (
@@ -293,6 +340,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
       itemName: bundle.name,
       description: `Skin ${skin.name} + Emote ${emote.name}`,
       priceIdr: pricing.finalPrice,
+      priceStars: bundle.priceStars ?? null,
       originalPriceIdr: pricing.hasDiscount ? pricing.originalPrice : undefined,
       discountPercent: pricing.hasDiscount ? pricing.discountPercent : undefined,
       bundleSkinId: bundle.skinId,
@@ -359,6 +407,58 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     }
   };
 
+  const handleWallpaperAction = async (wp: ProfileWallpaperDef) => {
+    setFeedback(null);
+    if (!profile) {
+      onRequireLogin();
+      return;
+    }
+    const unlocked = isWallpaperUnlocked(wp.id, ownedWallpapers, isGM, isExecutive);
+    if (!unlocked && wp.currency === 'idr') {
+      handleQrisTrigger({
+        itemType: 'wallpaper',
+        itemId: wp.id,
+        itemName: wp.name,
+        description: wp.description,
+        priceIdr: wp.price,
+        priceStars: wp.priceStars ?? null,
+        previewNode: (
+          <div
+            className="relative flex h-14 w-full max-w-[200px] items-center gap-2 overflow-hidden rounded-lg border px-2.5"
+            style={{ borderColor: `${wp.borderColor}88` }}
+          >
+            <ProfileWallpaperBackdrop wallpaper={wp} />
+            <div className="relative z-10 flex items-center gap-2">
+              <div className="h-8 w-8 rounded border border-white/25 bg-[#120b1f]/80" />
+              <div className="font-pixel text-[9px] text-white">{profile.username}</div>
+            </div>
+          </div>
+        ),
+      });
+      return;
+    }
+
+    setBusyId(`wp_${wp.id}`);
+    try {
+      if (unlocked) {
+        const patch = await equipProfileWallpaper(profile, wp.id, isExecutive);
+        onProfilePatched(patch);
+        setFeedback({ type: 'ok', text: `Wallpaper "${wp.name}" dipasang di kartu profil!` });
+      } else {
+        const patch = await buyProfileWallpaper(profile, wp, isExecutive);
+        onProfilePatched(patch);
+        setFeedback({ type: 'ok', text: `Berhasil membeli & memasang "${wp.name}"!` });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengubah wallpaper profil.',
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleRedeem = async () => {
     if (!profile) {
       onRequireLogin();
@@ -408,12 +508,12 @@ export const ShopModal: React.FC<ShopModalProps> = ({
             </button>
           </div>
 
-          {/* 3 Shop Tabs */}
-          <div className="grid grid-cols-3 gap-1 border-b-2 border-[#34224f] bg-[#140d21] p-1.5">
+          {/* 4 Shop Tabs */}
+          <div className="grid grid-cols-4 gap-1 border-b-2 border-[#34224f] bg-[#140d21] p-1.5">
             <button
               type="button"
               onClick={() => setTab('skins')}
-              className={`cursor-pointer py-2 text-[11px] sm:text-xs font-bold transition-colors ${
+              className={`cursor-pointer py-2 text-[10px] sm:text-xs font-bold transition-colors ${
                 tab === 'skins'
                   ? 'bg-[#d93829] text-[#fff9e6]'
                   : 'text-[#cbb9d9] hover:text-white'
@@ -423,19 +523,30 @@ export const ShopModal: React.FC<ShopModalProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setTab('wallpapers')}
+              className={`cursor-pointer py-2 text-[10px] sm:text-xs font-bold transition-colors ${
+                tab === 'wallpapers'
+                  ? 'bg-[#0ca678] text-[#fff9e6]'
+                  : 'text-[#cbb9d9] hover:text-white'
+              }`}
+            >
+              WALL ({catalogWallpapers.length})
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('nickstyles')}
-              className={`cursor-pointer py-2 text-[11px] sm:text-xs font-bold transition-colors ${
+              className={`cursor-pointer py-2 text-[10px] sm:text-xs font-bold transition-colors ${
                 tab === 'nickstyles'
                   ? 'bg-[#e67700] text-[#fff9e6]'
                   : 'text-[#cbb9d9] hover:text-white'
               }`}
             >
-              GAYA NICK ({NICK_STYLES.length})
+              NICK ({NICK_STYLES.length})
             </button>
             <button
               type="button"
               onClick={() => setTab('emotes')}
-              className={`cursor-pointer py-2 text-[11px] sm:text-xs font-bold transition-colors ${
+              className={`cursor-pointer py-2 text-[10px] sm:text-xs font-bold transition-colors ${
                 tab === 'emotes'
                   ? 'bg-[#7048e8] text-[#fff9e6]'
                   : 'text-[#cbb9d9] hover:text-white'
@@ -667,6 +778,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                                         ? formatRupiah(pricing.finalPrice)
                                         : `${pricing.finalPrice} ${CURRENCY_LABELS[pricing.currency]}`}
                                     </span>
+                                    {isIdr && showStarsPrice && (
+                                      <span className="text-[10px] font-bold text-[#ffd43b]">
+                                        · {formatStarsHint('skin', skin.id, pricing.finalPrice, pricing.priceStars)}
+                                      </span>
+                                    )}
                                   </>
                                 )}
                               </div>
@@ -849,6 +965,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                                 <span className="font-pixel text-[10px] text-[#63e6be]">
                                   {formatRupiah(pricing.finalPrice)}
                                 </span>
+                                {showStarsPrice && (
+                                  <span className="text-[10px] font-bold text-[#ffd43b]">
+                                    · {formatStarsHint('bundle', bundle.id, pricing.finalPrice, bundle.priceStars)}
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1057,6 +1178,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                                       : CURRENCY_LABELS[pricing.currency]
                                   }`}
                             </span>
+                            {isIdr && showStarsPrice && (
+                              <span className="text-[10px] font-bold text-[#ffd43b]">
+                                {formatStarsHint('skin', skin.id, pricing.finalPrice, pricing.priceStars)}
+                              </span>
+                            )}
                           </div>
                         )}
 
@@ -1128,6 +1254,167 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             </button>
                           )}
                         </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 1B: PROFILE CARD WALLPAPERS */}
+          {tab === 'wallpapers' && (
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
+              <div className="rounded-lg border border-[#66d9e8]/30 bg-[#10202e]/80 px-3 py-2 text-[10px] text-[#c5f6fa]">
+                Wallpaper hanya menghias <strong>kotak profil paling atas</strong> (ringan &amp; mulus di HP). Dapatkan 2 wallpaper eksklusif pakai <strong>Soul</strong>, atau beli lewat <strong>QRIS / Telegram Stars</strong>.
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
+                {catalogWallpapers.map((wp) => {
+                  const unlocked = isWallpaperUnlocked(wp.id, ownedWallpapers, isGM, isExecutive);
+                  const equipped = equippedWallpaper === wp.id;
+                  const isIdr = wp.currency === 'idr';
+                  const isSoul = wp.currency === 'souls';
+                  const affordable = canAffordWallpaper(wp, { souls });
+                  const pendingQris =
+                    isIdr &&
+                    myQrisOrders.some(
+                      (o) =>
+                        o.itemType === 'wallpaper' &&
+                        o.itemId === wp.id &&
+                        o.status === 'pending' &&
+                        !o.isGift
+                    );
+                  const isBusy = busyId === `wp_${wp.id}`;
+                  return (
+                    <div
+                      key={wp.id}
+                      className={`flex flex-col justify-between rounded-xl border bg-[#221536] p-2.5 transition-colors ${
+                        equipped ? 'border-emerald-400/75' : 'border-white/12'
+                      }`}
+                    >
+                      <div>
+                        {/* Mini Hero Card Preview */}
+                        <div
+                          className="relative flex h-[74px] w-full items-center gap-2.5 overflow-hidden rounded-lg border px-3"
+                          style={{ borderColor: `${wp.borderColor}88` }}
+                        >
+                          <ProfileWallpaperBackdrop wallpaper={wp} />
+                          <div className="relative z-10 flex w-full items-center gap-2.5">
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border border-white/25 bg-[#120b1f]/65">
+                              <SkinPreviewCanvas
+                                skinId={equippedSkin}
+                                active={false}
+                                animated={false}
+                                sizeClass="h-10 w-10"
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-pixel text-[9px] text-[#fff9db] drop-shadow">
+                                {profile?.username || 'Shinobi'}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                <span
+                                  className="rounded px-1.5 py-0.5 text-[8px] font-bold"
+                                  style={{
+                                    backgroundColor: `${wp.rarityColor}26`,
+                                    color: wp.rarityColor,
+                                  }}
+                                >
+                                  {wp.rarityLabel}
+                                </span>
+                                {wp.gmOnly && (
+                                  <span className="rounded bg-[#ffd43b]/25 px-1.5 py-0.5 text-[8px] font-bold text-[#fff3bf]">
+                                    KHUSUS GM
+                                  </span>
+                                )}
+                                {!wp.gmOnly && isSoul && (
+                                  <span className="rounded bg-[#0b7285]/45 px-1.5 py-0.5 text-[8px] font-bold text-[#99e9f2]">
+                                    KHUSUS SOUL
+                                  </span>
+                                )}
+                                {wp.rarity === 'legendary' && !wp.gmOnly && (
+                                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[8px] font-bold text-amber-200">
+                                    KILAU
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-2 flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-extrabold text-[#fff9db]">
+                              {wp.name}
+                            </div>
+                            <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-[#cbb6e2]">
+                              {wp.description}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-extrabold">
+                          {unlocked ? (
+                            <span className="text-emerald-300">
+                              {equipped
+                                ? 'Sedang dipakai'
+                                : wp.gmOnly
+                                  ? 'Eksklusif Game Master'
+                                  : wp.currency === 'free'
+                                    ? 'Bawaan Gratis'
+                                    : 'Sudah dimiliki'}
+                            </span>
+                          ) : isIdr ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[#63e6be]">{formatRupiah(wp.price)}</span>
+                              {showStarsPrice && (
+                                <span className="text-[10px] text-[#ffd43b]">
+                                  {formatStarsHint('wallpaper', wp.id, wp.price, wp.priceStars)}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[#66d9e8]">
+                              👻 {wp.price.toLocaleString('id-ID')} Soul
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={equipped || isBusy || (isSoul && !unlocked && Boolean(profile) && !affordable)}
+                          onClick={() => void handleWallpaperAction(wp)}
+                          className={`pixel-btn font-pixel w-full cursor-pointer py-2 text-[8px] ${
+                            equipped
+                              ? 'cursor-default bg-[#2d4f38] text-[#b2f2bb]'
+                              : unlocked
+                                ? 'bg-[#3b5bdb] text-[#fff9e6]'
+                                : !profile
+                                  ? 'bg-[#493269] text-[#ffe066]'
+                                  : isIdr
+                                    ? 'bg-[#0ca678] text-[#fff9e6]'
+                                    : affordable
+                                      ? 'bg-[#0b7285] text-[#e3fafc]'
+                                      : 'bg-[#2a213d] text-[#8b7d99]'
+                          }`}
+                        >
+                          {isBusy
+                            ? '...'
+                            : equipped
+                              ? 'DIPAKAI'
+                              : unlocked
+                                ? 'PAKAI'
+                                : !profile
+                                  ? 'MASUK'
+                                  : isIdr
+                                    ? pendingQris
+                                      ? 'CEK QRIS'
+                                      : 'BELI QRIS'
+                                    : affordable
+                                      ? 'BELI SOUL'
+                                      : 'SOUL KURANG'}
+                        </button>
                       </div>
                     </div>
                   );
@@ -1218,7 +1505,9 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             : style.currency === 'free'
                               ? 'GRATIS'
                               : isIdr
-                                ? formatRupiah(style.price)
+                                ? showStarsPrice
+                                  ? `${formatRupiah(style.price)} · ${formatStarsHint('nick_style', style.id, style.price)}`
+                                  : formatRupiah(style.price)
                                 : `${style.price} Koin`}
                       </div>
 
@@ -1341,7 +1630,9 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                               : 'DIMILIKI'
                           : pending
                             ? 'MENUNGGU GM'
-                            : formatRupiah(em.priceIdr)}
+                            : showStarsPrice
+                              ? `${formatRupiah(em.priceIdr)} · ${formatStarsHint('emote', em.id, em.priceIdr)}`
+                              : formatRupiah(em.priceIdr)}
                       </div>
                       <div className="flex gap-1">
                         {onPreviewEmote && (
@@ -1407,9 +1698,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           <div className="border-t-2 border-[#34224f] bg-[#140d21] px-4 py-2 text-center text-[10px] font-semibold text-[#b8a5cc]">
             {tab === 'skins'
               ? 'Bundel & diskon diatur live oleh Game Master · Tombol 🎁 kirim hadiah ke teman!'
-              : tab === 'nickstyles'
-                ? 'Gaya nama tampil di Lobi, Profil, Papan Skor & Chat · Bisa di-gift ke pemain lain!'
-                : 'Emote QRIS disetujui manual oleh Game Master · Bisa dipakai di Lobi & Duel!'}
+              : tab === 'wallpapers'
+                ? 'Wallpaper tampil khusus di kotak pertama profil · Ringan & mulus di HP!'
+                : tab === 'nickstyles'
+                  ? 'Gaya nama tampil di Lobi, Profil, Papan Skor & Chat · Bisa di-gift ke pemain lain!'
+                  : 'Emote QRIS disetujui manual oleh Game Master · Bisa dipakai di Lobi & Duel!'}
           </div>
         </div>
       </div>

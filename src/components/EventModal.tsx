@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { EmoteId, getEmoteDef } from '../game/emotes';
 import {
   DEFAULT_GLOBAL_EVENTS,
   GlobalEventsConfig,
@@ -10,12 +11,26 @@ import {
   SEASONAL_THEME_META,
   isSoulEventActive,
 } from '../game/events';
+import { SOUL_MIN_HEIGHT } from '../game/logic';
+import { getNickStyleDef } from '../game/nickStyles';
 import { SPECIAL_TITLE_IDS, SPECIAL_TITLE_RANKS, SpecialTitleId } from '../game/ranks';
+import { getNinjaSkin } from '../game/skins';
+import { getProfileWallpaper } from '../game/wallpapers';
+import {
+  DEFAULT_WEEKLY_MISSION,
+  WEEKLY_MISSION_TYPE_LABELS,
+  WeeklyMissionProgress,
+  evaluateWeeklyMission,
+  getNextWeeklyResetInfo,
+  loadWeeklyProgressLocal,
+  sanitizeWeeklyMissionConfig,
+} from '../game/weeklyMission';
 import { PlayerProfile } from '../services/authService';
 import {
   NewsItem,
   SpecialTitleRecord,
   assignSpecialTitleByNinjaId,
+  claimWeeklyMissionReward,
   deleteNews,
   publishNews,
   revokeSpecialTitle,
@@ -25,11 +40,13 @@ import {
 } from '../services/economyService';
 import { TitleCrestBadge } from './TitleCrestBadge';
 
-type EventTab = 'acara' | 'berita' | 'gm_titles';
+type EventTab = 'acara' | 'berita' | 'misi' | 'gm_titles';
 
 interface EventModalProps {
   profile: PlayerProfile | null;
   eventsConfig: GlobalEventsConfig;
+  onProfilePatched?: (patch: Partial<PlayerProfile>) => void;
+  onToast?: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -52,6 +69,8 @@ const NEWS_EXPIRY_OPTIONS = [
 export const EventModal: React.FC<EventModalProps> = ({
   profile,
   eventsConfig,
+  onProfilePatched,
+  onToast,
   onClose,
 }) => {
   const isGM = Boolean(profile?.isGameMaster);
@@ -94,6 +113,56 @@ export const EventModal: React.FC<EventModalProps> = ({
   const gmCoinActive =
     effectiveConfig.coinRainEnabled &&
     (effectiveConfig.coinRainUntilMs === null || effectiveConfig.coinRainUntilMs > nowMs);
+
+  const weeklyCfg = sanitizeWeeklyMissionConfig(
+    effectiveConfig.weeklyMission ?? DEFAULT_WEEKLY_MISSION
+  );
+  const weeklyReset = getNextWeeklyResetInfo(nowMs);
+  const [weeklyProgress, setWeeklyProgress] = useState<WeeklyMissionProgress>(() =>
+    loadWeeklyProgressLocal(profile?.uid || '', weeklyReset.seasonKey, weeklyCfg, nowMs)
+  );
+
+  useEffect(() => {
+    setWeeklyProgress(
+      loadWeeklyProgressLocal(profile?.uid || '', weeklyReset.seasonKey, weeklyCfg, Date.now())
+    );
+  }, [profile?.uid, weeklyReset.seasonKey, weeklyCfg.type, weeklyCfg.targetValue, tab]);
+
+  const weeklyEval = evaluateWeeklyMission(weeklyProgress, weeklyCfg);
+  const bonusItemLabel = (() => {
+    if (weeklyCfg.rewardItemType === 'none' || !weeklyCfg.rewardItemId) return null;
+    if (weeklyCfg.rewardItemType === 'skin') {
+      return `Skin: ${getNinjaSkin(weeklyCfg.rewardItemId).name}`;
+    }
+    if (weeklyCfg.rewardItemType === 'wallpaper') {
+      return `Wallpaper: ${getProfileWallpaper(weeklyCfg.rewardItemId).name}`;
+    }
+    if (weeklyCfg.rewardItemType === 'nick_style') {
+      return `Gaya Nick: ${getNickStyleDef(weeklyCfg.rewardItemId).name}`;
+    }
+    return `Emote: ${getEmoteDef(weeklyCfg.rewardItemId as EmoteId)?.shortLabel || weeklyCfg.rewardItemId}`;
+  })();
+
+  const handleClaimWeeklyMission = async () => {
+    if (!profile) {
+      showNotice('err', 'Login dulu untuk menyimpan progres & klaim hadiah misi mingguan.');
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await claimWeeklyMissionReward(profile, weeklyCfg, weeklyProgress);
+      setWeeklyProgress(res.progress);
+      onProfilePatched?.(res.patch);
+      const okMsg = `Hadiah Misi Mingguan diklaim: ${res.summary}`;
+      showNotice('ok', okMsg);
+      onToast?.(okMsg);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Gagal mengklaim hadiah misi.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const showNotice = (type: 'ok' | 'err', text: string) => {
     setNotice({ type, text });
@@ -254,7 +323,7 @@ export const EventModal: React.FC<EventModalProps> = ({
         {/* Tabs */}
         <div
           className={`grid border-b-2 border-[#34224f] bg-[#140d21] p-1 ${
-            isGM ? 'grid-cols-3 gap-1' : 'grid-cols-2 gap-1'
+            isGM ? 'grid-cols-4 gap-1' : 'grid-cols-3 gap-1'
           }`}
           role="tablist"
         >
@@ -289,6 +358,28 @@ export const EventModal: React.FC<EventModalProps> = ({
             }`}
           >
             BERITA
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'misi'}
+            onClick={() => {
+              setTab('misi');
+              setNotice(null);
+            }}
+            className={`font-pixel relative cursor-pointer py-2 text-[9px] sm:text-[10px] ${
+              tab === 'misi'
+                ? 'bg-[#0ca678] text-[#0b1f19]'
+                : 'text-[#96f2d7] hover:bg-[#2a213d]'
+            }`}
+          >
+            MISI
+            {weeklyCfg.enabled && weeklyEval.completed && !weeklyProgress.claimed && (
+              <span
+                className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-[#ffd43b] align-middle"
+                aria-label="Siap diklaim"
+              />
+            )}
           </button>
           {isGM && (
             <button
@@ -445,8 +536,8 @@ export const EventModal: React.FC<EventModalProps> = ({
                     </h3>
                     <p className="mt-1 text-xs font-semibold text-[#f8efd4]">
                       {soulActive
-                        ? 'Event Soul aktif! Kumpulkan orb Soul 👻 untuk membuka skin Iblis, Malaikat, & Roh Biru!'
-                        : 'Event spesial untuk mengumpulkan Soul 👻 dan membuka skin Epic & Legend eksklusif.'}
+                        ? `Event Soul aktif! Orb Soul 👻 hanya muncul di zona merah (${SOUL_MIN_HEIGHT}m+) — kumpulkan untuk skin & wallpaper eksklusif!`
+                        : `Event spesial untuk berburu Soul 👻 di zona merah (${SOUL_MIN_HEIGHT}m+) dan membuka skin & wallpaper eksklusif.`}
                     </p>
                     <p className="mt-1 text-[11px] font-bold text-[#99e9f2]">
                       {soulActive
@@ -654,6 +745,138 @@ export const EventModal: React.FC<EventModalProps> = ({
                     )}
                   </article>
                 ))
+              )}
+            </>
+          )}
+
+          {/* ==================== MISI MINGGUAN TAB ==================== */}
+          {tab === 'misi' && (
+            <>
+              {/* Reset Banner */}
+              <div className="border-2 border-[#0ca678] bg-[#0e2a24] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-pixel text-[9px] text-[#63e6be]">
+                    MISI MINGGUAN
+                  </span>
+                  <span className="font-pixel border border-[#0d0814] bg-[#12b886] px-2 py-0.5 text-[7px] text-[#082119]">
+                    RESET JUMAT 15:00 WIB
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs font-bold text-[#e6fcf5]">
+                  Sisa waktu minggu ini:{' '}
+                  <span className="text-[#ffd43b]">
+                    {formatRemainingDuration(weeklyReset.remainingMs)}
+                  </span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#b2f2bb]">
+                  Misi & hadiah otomatis diperbarui setiap hari Jumat pukul 15:00 WIB.
+                </p>
+              </div>
+
+              {!weeklyCfg.enabled ? (
+                <div className="border-2 border-[#402d5c] bg-[#1e1430] p-4 text-center text-xs font-semibold text-[#cbb9d9]">
+                  Misi mingguan sedang beristirahat sementara. Nantikan misi berikutnya dari Game Master!
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3 border-2 border-[#4d356b] bg-[#1e1430] p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-pixel text-[8px] text-[#96f2d7]">
+                        {WEEKLY_MISSION_TYPE_LABELS[weeklyCfg.type].toUpperCase()}
+                      </span>
+                      <h3 className="mt-1 text-sm font-extrabold text-[#fff9e6]">
+                        {weeklyCfg.title}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[#e5dbff]">
+                        {weeklyEval.description}
+                      </p>
+                    </div>
+                    <span
+                      className={`font-pixel shrink-0 border border-[#0d0814] px-2 py-1 text-[8px] ${
+                        weeklyProgress.claimed
+                          ? 'bg-[#495057] text-[#e9ecef]'
+                          : weeklyEval.completed
+                            ? 'bg-[#ffd43b] text-[#140d21]'
+                            : 'bg-[#2a213d] text-[#96f2d7]'
+                      }`}
+                    >
+                      {weeklyProgress.claimed
+                        ? 'SELESAI'
+                        : weeklyEval.completed
+                          ? 'SIAP KLAIM'
+                          : `${weeklyEval.pct}%`}
+                    </span>
+                  </div>
+
+                  {/* Progress Bar */}
+                  <div className="flex flex-col gap-1">
+                    <div className="h-3.5 w-full overflow-hidden border-2 border-[#0d0814] bg-[#120b1f]">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          weeklyEval.completed
+                            ? 'bg-gradient-to-r from-[#20c997] to-[#ffd43b]'
+                            : 'bg-gradient-to-r from-[#0ca678] to-[#63e6be]'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, weeklyEval.pct))}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold">
+                      <span className="text-[#c3fae8]">{weeklyEval.progressLabel}</span>
+                      <span className="text-[#ffd43b]">{weeklyEval.pct}%</span>
+                    </div>
+                  </div>
+
+                  {/* Rewards Showcase */}
+                  <div className="border-2 border-[#d4a359] bg-[#261c12] p-2.5">
+                    <p className="font-pixel mb-2 text-[8px] text-[#ffd43b]">
+                      HADIAH MISI MINGGU INI
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {weeklyCfg.rewardExp > 0 && (
+                        <div className="border border-[#5c4820] bg-[#17110b] px-2.5 py-1.5 text-xs font-extrabold text-[#ffd43b]">
+                          +{weeklyCfg.rewardExp.toLocaleString('id-ID')} EXP
+                        </div>
+                      )}
+                      {weeklyCfg.rewardSouls > 0 && (
+                        <div className="border border-[#2b6273] bg-[#0e1f26] px-2.5 py-1.5 text-xs font-extrabold text-[#66d9e8]">
+                          +{weeklyCfg.rewardSouls.toLocaleString('id-ID')} Soul 👻
+                        </div>
+                      )}
+                      {bonusItemLabel && (
+                        <div className="border border-[#7b4397] bg-[#21112b] px-2.5 py-1.5 text-xs font-extrabold text-[#f3d9fa]">
+                          🎁 {bonusItemLabel}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {!profile ? (
+                    <p className="text-center text-[11px] font-semibold text-[#ffe066]">
+                      Login dulu untuk mencatat progres & mengklaim hadiah mingguan.
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || weeklyProgress.claimed || !weeklyEval.completed}
+                      onClick={() => void handleClaimWeeklyMission()}
+                      className={`pixel-btn font-pixel w-full py-2.5 text-[10px] ${
+                        weeklyProgress.claimed
+                          ? 'cursor-default bg-[#3b334a] text-[#b8a5cc]'
+                          : weeklyEval.completed
+                            ? 'cursor-pointer bg-[#ffd43b] text-[#140d21] hover:bg-[#ffe066]'
+                            : 'cursor-not-allowed bg-[#2a213d] text-[#8b7d99]'
+                      }`}
+                    >
+                      {busy
+                        ? 'MENGKLAIM...'
+                        : weeklyProgress.claimed
+                          ? 'SUDAH DIKLAIM MINGGU INI'
+                          : weeklyEval.completed
+                            ? 'KLAIM HADIAH'
+                            : 'BELUM TERCAPAI'}
+                    </button>
+                  )}
+                </div>
               )}
             </>
           )}

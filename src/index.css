@@ -364,6 +364,112 @@ body,
   pointer-events: none;
 }
 
+/* --- Lightweight GPU-only Profile Wallpaper Effects (Legendary & GM Luxury) --- */
+@keyframes wpCornerPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes wpSparkleTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.7) rotate(45deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(45deg);
+  }
+}
+
+@keyframes wpShimmerGlide {
+  0% {
+    transform: translateX(-135%) skewX(-24deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  52% {
+    transform: translateX(260%) skewX(-24deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(260%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes wpParticleDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(2px, -3.5px, 0);
+  }
+}
+
+@keyframes wpParticleDriftAlt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-2px, 3px, 0);
+  }
+}
+
+@keyframes wpCrownHalo {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+}
+
+.wp-corner-pulse {
+  animation: wpCornerPulse 3.2s ease-in-out infinite;
+}
+
+.wp-sparkle-a {
+  animation: wpSparkleTwinkle 2.4s ease-in-out infinite;
+}
+
+.wp-sparkle-b {
+  animation: wpSparkleTwinkle 2.9s ease-in-out 1.1s infinite;
+}
+
+.wp-shimmer-glide {
+  animation: wpShimmerGlide 5.8s ease-in-out infinite;
+}
+
+.wp-shimmer-glide-gm {
+  animation: wpShimmerGlide 4.2s ease-in-out infinite;
+}
+
+.wp-particle-drift {
+  animation: wpParticleDrift 5.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.wp-particle-drift-alt {
+  animation: wpParticleDriftAlt 6.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.wp-crown-halo {
+  animation: wpCrownHalo 3.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pixel-btn {
     transition: none;
@@ -387,7 +493,15 @@ body,
   .title-sweep-jade::after,
   .title-sweep-shogun::after,
   .title-sweep-legend::after,
-  .banner-marquee-track {
+  .banner-marquee-track,
+  .wp-corner-pulse,
+  .wp-sparkle-a,
+  .wp-sparkle-b,
+  .wp-shimmer-glide,
+  .wp-shimmer-glide-gm,
+  .wp-particle-drift,
+  .wp-particle-drift-alt,
+  .wp-crown-halo {
     animation: none;
   }
 }

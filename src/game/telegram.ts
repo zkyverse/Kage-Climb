@@ -14,6 +14,10 @@ interface TelegramWebApp {
   expand?: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
+  openInvoice?: (
+    url: string,
+    callback?: (status: 'paid' | 'cancelled' | 'failed' | 'pending') => void
+  ) => void;
 }
 
 declare global {
@@ -105,5 +109,50 @@ export function shouldReauthTelegramAccount(
   if (!currentUid) return true;
   if (currentUid.startsWith('tg_') && currentUid !== expectedTgUid) return true;
   return false;
+}
+
+/**
+ * Returns true when running inside Telegram Mini App with invoice payment support.
+ */
+export function canUseTelegramStars(): boolean {
+  const wa = getTelegramWebApp();
+  return Boolean(isTelegramMiniApp() && wa && typeof wa.openInvoice === 'function');
+}
+
+export type TelegramInvoiceStatus = 'paid' | 'cancelled' | 'failed' | 'pending' | 'unsupported';
+
+/**
+ * Opens a native Telegram Stars invoice sheet inside the Mini App WebView.
+ */
+export function openTelegramInvoice(invoiceUrl: string): Promise<TelegramInvoiceStatus> {
+  return new Promise((resolve) => {
+    const wa = getTelegramWebApp();
+    if (!wa || typeof wa.openInvoice !== 'function') {
+      resolve('unsupported');
+      return;
+    }
+    let settled = false;
+    const finish = (status: TelegramInvoiceStatus) => {
+      if (settled) return;
+      settled = true;
+      resolve(status);
+    };
+    try {
+      wa.openInvoice(invoiceUrl, (status) => {
+        if (
+          status === 'paid' ||
+          status === 'cancelled' ||
+          status === 'failed' ||
+          status === 'pending'
+        ) {
+          finish(status);
+        } else {
+          finish('failed');
+        }
+      });
+    } catch {
+      finish('failed');
+    }
+  });
 }
 

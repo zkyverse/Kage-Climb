@@ -39,6 +39,7 @@ export interface DuelRoomData {
   guestUid: string | null;
   guestName: string | null;
   winnerUid: string | null;
+  declinedByUid?: string | null;
   startedAtMs: number | null;
   /** True for client-side Duel Kembar matches paired against a GM-enabled bot */
   isBotMatch?: boolean;
@@ -586,6 +587,20 @@ export async function cancelDuelRoom(roomId: string): Promise<void> {
     });
   } catch {
     // Safe no-op if already started/cancelled
+  }
+}
+
+export async function declineDuelRoom(roomId: string, declinedByUid: string): Promise<boolean> {
+  const roomRef = doc(db, 'duel_rooms', roomId);
+  try {
+    await updateDoc(roomRef, {
+      status: 'cancelled',
+      declinedByUid,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

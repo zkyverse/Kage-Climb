@@ -16,6 +16,7 @@ import {
   DuelRoomData,
   cancelDuelRoom,
   createDuelRoom,
+  declineDuelRoom,
   joinDuelRoomByCode,
   subscribeDuelRoom,
 } from '../../services/gameCloudService';
@@ -35,6 +36,35 @@ import {
 } from '../../services/socialService';
 import { StyledNickname } from '../StyledNickname';
 
+const DECLINED_INVITES_KEY_PREFIX = 'kage_declined_invites_v1_';
+
+function loadDeclinedInviteIds(uid: string): Record<string, boolean> {
+  if (!uid) return {};
+  try {
+    const raw = window.localStorage.getItem(`${DECLINED_INVITES_KEY_PREFIX}${uid}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return {};
+    const map: Record<string, boolean> = {};
+    for (const id of parsed) {
+      if (typeof id === 'string' && id) map[id] = true;
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+function saveDeclinedInviteIds(uid: string, map: Record<string, boolean>): void {
+  if (!uid) return;
+  try {
+    const ids = Object.keys(map).filter((k) => map[k]).slice(-80);
+    window.localStorage.setItem(`${DECLINED_INVITES_KEY_PREFIX}${uid}`, JSON.stringify(ids));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 interface FriendDuelInviteCardProps {
   roomId: string;
   mine: boolean;
@@ -42,7 +72,6 @@ interface FriendDuelInviteCardProps {
   friendName: string;
   declined: boolean;
   onDeclineLocal: () => void;
-  onDeclineSendText: () => void;
   onEnterDuel?: (room: DuelRoomData) => void;
 }
 
@@ -53,7 +82,6 @@ const FriendDuelInviteCard: React.FC<FriendDuelInviteCardProps> = ({
   friendName,
   declined,
   onDeclineLocal,
-  onDeclineSendText,
   onEnterDuel,
 }) => {
   const [room, setRoom] = useState<DuelRoomData | null>(null);
@@ -116,15 +144,22 @@ const FriendDuelInviteCard: React.FC<FriendDuelInviteCardProps> = ({
     }
   };
 
-  const handleDecline = () => {
+  const handleDecline = async () => {
+    setActionErr('');
+    setActionBusy(true);
     onDeclineLocal();
-    onDeclineSendText();
+    try {
+      await declineDuelRoom(roomId, profile.uid);
+    } finally {
+      setActionBusy(false);
+    }
   };
 
-  const isWaiting = room?.status === 'waiting' && !declined;
+  const isDeclined = declined || Boolean(room?.declinedByUid);
+  const isWaiting = room?.status === 'waiting' && !isDeclined;
   const isActive = room && (room.status === 'countdown' || room.status === 'playing');
   const isFinished = room?.status === 'finished';
-  const isCancelled = !loaded ? false : !room || room.status === 'cancelled' || declined;
+  const isCancelled = !loaded ? false : !room || room.status === 'cancelled' || isDeclined;
 
   return (
     <div
@@ -173,7 +208,7 @@ const FriendDuelInviteCard: React.FC<FriendDuelInviteCardProps> = ({
               <button
                 type="button"
                 disabled={actionBusy}
-                onClick={handleDecline}
+                onClick={() => void handleDecline()}
                 className="cursor-pointer border border-[#5c222e] bg-[#2a1622] px-2.5 py-1.5 text-[10px] font-bold text-[#ff8787]"
               >
                 TOLAK
@@ -196,7 +231,7 @@ const FriendDuelInviteCard: React.FC<FriendDuelInviteCardProps> = ({
         <p className="mt-1.5 text-[10px] font-semibold text-[#a795b8]">Duel selesai.</p>
       ) : isCancelled ? (
         <p className="mt-1.5 text-[10px] font-semibold text-[#ff8787]">
-          {declined ? 'Tantangan ditolak.' : 'Tantangan dibatalkan.'}
+          {isDeclined ? 'Tantangan ditolak.' : 'Tantangan dibatalkan.'}
         </p>
       ) : null}
 
@@ -209,7 +244,9 @@ interface FriendsTabProps {
   profile: PlayerProfile;
   eventsConfig?: GlobalEventsConfig;
   unreadByPair?: Record<string, number>;
-  onStartFriendDuel?: (room: DuelRoomData) => void;
+  initialFriendUid?: string | null;
+  onInitialFriendHandled?: () => void;
+  onStartFriendDuel?: (room: DuelRoomData, friendUid?: string) => void;
   onInspectPlayer?: (target: { uid?: string; ninjaId?: string }) => void;
 }
 
@@ -217,6 +254,8 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
   profile,
   eventsConfig,
   unreadByPair = {},
+  initialFriendUid = null,
+  onInitialFriendHandled,
   onStartFriendDuel,
   onInspectPlayer,
 }) => {
@@ -228,13 +267,34 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [challengeBusy, setChallengeBusy] = useState(false);
-  const [declinedInviteIds, setDeclinedInviteIds] = useState<Record<string, boolean>>({});
+  const [declinedInviteIds, setDeclinedInviteIds] = useState<Record<string, boolean>>(() =>
+    loadDeclinedInviteIds(profile.uid)
+  );
   const [infoMsg, setInfoMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [presenceMap, setPresenceMap] = useState<Record<string, PresenceEntry>>({});
   const [totalPlayers, setTotalPlayers] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const endRef = useRef<HTMLDivElement | null>(null);
+  const autoOpenedFriendRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setDeclinedInviteIds(loadDeclinedInviteIds(profile.uid));
+  }, [profile.uid]);
+
+  useEffect(() => {
+    if (!initialFriendUid) {
+      autoOpenedFriendRef.current = null;
+      return;
+    }
+    if (autoOpenedFriendRef.current === initialFriendUid) return;
+    const match = friends.find((f) => f.friendUid === initialFriendUid);
+    if (match) {
+      autoOpenedFriendRef.current = initialFriendUid;
+      setActiveFriend(match);
+      onInitialFriendHandled?.();
+    }
+  }, [initialFriendUid, friends, onInitialFriendHandled]);
 
   useEffect(() => {
     const unsubReq = subscribeIncomingFriendRequests(profile.uid, setRequests);
@@ -462,17 +522,18 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
                             profile={profile}
                             friendName={activeFriend.friendName}
                             declined={Boolean(declinedInviteIds[inviteRoomId])}
-                            onDeclineLocal={() =>
-                              setDeclinedInviteIds((prev) => ({ ...prev, [inviteRoomId]: true }))
-                            }
-                            onDeclineSendText={() => {
-                              void sendFriendMessage(
-                                activeFriend.pairId,
-                                profile,
-                                'Tantangan duel ditolak.'
-                              ).catch(() => undefined);
+                            onDeclineLocal={() => {
+                              setDeclinedInviteIds((prev) => {
+                                const next = { ...prev, [inviteRoomId]: true };
+                                saveDeclinedInviteIds(profile.uid, next);
+                                return next;
+                              });
                             }}
-                            onEnterDuel={onStartFriendDuel}
+                            onEnterDuel={
+                              onStartFriendDuel
+                                ? (room) => onStartFriendDuel(room, activeFriend.friendUid)
+                                : undefined
+                            }
                           />
                         ) : (
                           <div
