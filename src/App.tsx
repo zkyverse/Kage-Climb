@@ -654,6 +654,9 @@ export default function App() {
       ? effectiveSeasonal.tokenName
       : 'Token Event';
 
+  const seasonalPickupActive =
+    snowActive || (effectiveSeasonal.active && effectiveSeasonal.pickupEnabled);
+
   useEffect(() => {
     engineRef.current?.setSkin(profile?.equippedSkin ?? 'default');
   }, [profile?.equippedSkin]);
@@ -661,11 +664,18 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setEventState({
       coinMultiplier: effectiveCoinRain.multiplier,
-      snowActive: snowActive || effectiveSeasonal.active,
+      snowActive: seasonalPickupActive,
       soulActive,
       seasonalTheme: activePickupTheme,
+      customTheme: effectiveSeasonal.customTheme,
     });
-  }, [effectiveCoinRain.multiplier, snowActive, soulActive, effectiveSeasonal.active, activePickupTheme]);
+  }, [
+    effectiveCoinRain.multiplier,
+    seasonalPickupActive,
+    soulActive,
+    activePickupTheme,
+    effectiveSeasonal.customTheme,
+  ]);
 
   // Auto-submit completed runs directly to Online Top 10 Leaderboard (no manual Save button!)
   useEffect(() => {
@@ -1487,9 +1497,10 @@ export default function App() {
           room={activeDuelRoom}
           profile={profile}
           coinMultiplier={effectiveCoinRain.multiplier}
-          snowActive={snowActive || effectiveSeasonal.active}
+          snowActive={seasonalPickupActive}
           soulActive={soulActive}
           seasonalTheme={activePickupTheme}
+          customTheme={effectiveSeasonal.customTheme}
           isGuildWar={Boolean(activeWarContext)}
           isCoGm={isCoGm}
           warLabel={activeWarContext?.warLabel}

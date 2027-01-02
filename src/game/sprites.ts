@@ -1,6 +1,7 @@
 import { BiomeId, BranchStyle, Side } from './types';
 import { NinjaSkinId, SkinAuraId, SkinFaceId, SkinHeadgearId, SkinParts, SkinScarfId, getNinjaSkin } from './skins';
 import type { SeasonalThemeId } from './events';
+import type { CustomThemeBlueprint } from './themeBlueprint';
 import { EmoteId, getEmoteDef } from './emotes';
 import type { PixelRect, SurfacePatternId } from './skinBlueprint';
 
@@ -326,6 +327,146 @@ function drawPixelCamel(ctx: CanvasRenderingContext2D, baseX: number, baseY: num
 /**
  * Draws the grounded full-width forest floor, mossy tree roots, and seasonal ground landmarks.
  */
+function drawMiniHeartPixel(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  primary: string,
+  highlight: string
+): void {
+  px(ctx, cx - 3, cy - 2, 2, 2, primary);
+  px(ctx, cx + 1, cy - 2, 2, 2, primary);
+  px(ctx, cx - 3, cy - 1, 6, 2, primary);
+  px(ctx, cx - 2, cy + 1, 4, 1, primary);
+  px(ctx, cx - 1, cy + 2, 2, 1, primary);
+  px(ctx, cx - 2, cy - 1, 1, 1, highlight);
+}
+
+function drawCustomGroundProps(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  centerX: number,
+  baseY: number,
+  halfT: number,
+  time: number,
+  ct: CustomThemeBlueprint
+): void {
+  const rightX = centerX + halfT + 48;
+  const leftX = centerX - halfT - 54;
+  const pulse = Math.floor(time * 2.4) % 2;
+
+  switch (ct.prop) {
+    case 'heart_arch': {
+      if (rightX < w - 18) {
+        px(ctx, rightX - 16, baseY - 26, 3, 28, '#5e1a3a');
+        px(ctx, rightX + 13, baseY - 26, 3, 28, '#5e1a3a');
+        px(ctx, rightX - 15, baseY - 30, 30, 5, ct.accentPrimary);
+        px(ctx, rightX - 11, baseY - 33, 22, 4, ct.accentSecondary);
+        drawMiniHeartPixel(ctx, rightX, baseY - 37, ct.accentPrimary, '#fff0f6');
+      }
+      if (leftX > 18) {
+        px(ctx, leftX - 10, baseY - 12, 20, 14, '#5e1a3a');
+        px(ctx, leftX - 8, baseY - 15, 16, 10, ct.accentPrimary);
+        drawMiniHeartPixel(ctx, leftX - 2, baseY - 18 - pulse, ct.accentSecondary, '#ffffff');
+      }
+      break;
+    }
+    case 'coral_castle': {
+      if (rightX < w - 20) {
+        // Underwater miniature royal castle spire
+        px(ctx, rightX - 14, baseY - 22, 28, 24, '#1b4f72');
+        px(ctx, rightX - 12, baseY - 22, 24, 20, '#2e86ab');
+        px(ctx, rightX - 14, baseY - 32, 8, 12, '#2e86ab');
+        px(ctx, rightX + 6, baseY - 32, 8, 12, '#2e86ab');
+        px(ctx, rightX - 5, baseY - 40, 10, 20, '#48cae4');
+        px(ctx, rightX - 15, baseY - 35, 10, 4, ct.accentPrimary);
+        px(ctx, rightX + 5, baseY - 35, 10, 4, ct.accentPrimary);
+        px(ctx, rightX - 6, baseY - 44, 12, 5, ct.accentSecondary);
+        px(ctx, rightX - 4, baseY - 10, 8, 12, '#0b2545');
+        px(ctx, rightX - 2, baseY - 28, 4, 4, pulse === 0 ? '#fff9db' : '#90e0ef');
+      }
+      if (leftX > 18) {
+        // Swaying pixel corals & kelp
+        const sway = pulse === 0 ? 0 : 1;
+        px(ctx, leftX - 10, baseY - 18, 4, 20, ct.accentPrimary);
+        px(ctx, leftX - 14 + sway, baseY - 14, 5, 6, ct.accentPrimary);
+        px(ctx, leftX - 6, baseY - 12, 4, 14, ct.accentSecondary);
+        px(ctx, leftX + 4 + sway, baseY - 24, 3, 26, '#20c997');
+        px(ctx, leftX + 9, baseY - 17, 3, 19, '#12b886');
+      }
+      break;
+    }
+    case 'sakura_tree': {
+      if (rightX < w - 22) {
+        px(ctx, rightX - 3, baseY - 28, 6, 30, '#4a2c2a');
+        px(ctx, rightX - 1, baseY - 28, 2, 30, '#6e423e');
+        px(ctx, rightX - 18, baseY - 36, 36, 14, '#c2255c');
+        px(ctx, rightX - 15, baseY - 42, 30, 14, ct.accentPrimary);
+        px(ctx, rightX - 10, baseY - 45, 20, 8, '#ffd6e7');
+        px(ctx, rightX - 12, baseY - 24, 4, 4, '#ffd6e7');
+        px(ctx, rightX + 8, baseY - 22, 4, 4, ct.accentPrimary);
+      }
+      if (leftX > 18) {
+        // Little stone garden lantern
+        px(ctx, leftX - 4, baseY - 16, 8, 18, '#495057');
+        px(ctx, leftX - 6, baseY - 20, 12, 4, '#868e96');
+        px(ctx, leftX - 3, baseY - 15, 6, 5, pulse === 0 ? '#ffe066' : '#ffd43b');
+      }
+      break;
+    }
+    case 'crystal_pillars': {
+      const drawCluster = (cx: number) => {
+        px(ctx, cx - 3, baseY - 34, 6, 36, ct.accentPrimary);
+        px(ctx, cx - 2, baseY - 36, 3, 30, '#ffffff');
+        px(ctx, cx - 10, baseY - 20, 6, 22, ct.accentSecondary);
+        px(ctx, cx + 4, baseY - 24, 6, 26, ct.accentPrimary);
+      };
+      if (rightX < w - 18) drawCluster(rightX);
+      if (leftX > 18) drawCluster(leftX);
+      break;
+    }
+    case 'pumpkin_patch': {
+      const drawPumpkin = (cx: number) => {
+        px(ctx, cx - 9, baseY - 13, 18, 15, '#1a0c14');
+        px(ctx, cx - 8, baseY - 12, 16, 13, ct.accentPrimary);
+        px(ctx, cx - 2, baseY - 16, 4, 4, '#2b8a3e');
+        px(ctx, cx - 5, baseY - 8, 3, 3, pulse === 0 ? '#fff9db' : '#ffd43b');
+        px(ctx, cx + 2, baseY - 8, 3, 3, pulse === 0 ? '#fff9db' : '#ffd43b');
+        px(ctx, cx - 4, baseY - 3, 8, 2, '#ffd43b');
+      };
+      if (rightX < w - 18) drawPumpkin(rightX);
+      if (leftX > 18) drawPumpkin(leftX);
+      break;
+    }
+    case 'waves': {
+      const shift = Math.round(Math.sin(time * 2.5) * 3);
+      for (let gx = 0; gx < w; gx += 22) {
+        px(ctx, gx + shift, baseY - 3, 14, 4, ct.accentPrimary);
+        px(ctx, gx + shift + 2, baseY - 4, 8, 2, ct.accentSecondary);
+      }
+      break;
+    }
+    case 'lanterns': {
+      const drawPostLantern = (cx: number, armDir: 1 | -1) => {
+        px(ctx, cx, baseY - 30, 3, 32, '#2d1c2e');
+        px(ctx, armDir === 1 ? cx : cx - 10, baseY - 30, 12, 3, '#2d1c2e');
+        const lx = armDir === 1 ? cx + 9 : cx - 7;
+        ctx.fillStyle = pulse === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(255,224,130,0.14)';
+        ctx.fillRect(lx - 7, baseY - 26, 14, 16);
+        px(ctx, lx - 4, baseY - 25, 8, 10, ct.accentPrimary);
+        px(ctx, lx - 2, baseY - 23, 4, 6, ct.accentSecondary);
+        px(ctx, lx - 1, baseY - 15, 2, 4, ct.accentSecondary);
+      };
+      if (rightX < w - 18) drawPostLantern(rightX, -1);
+      if (leftX > 18) drawPostLantern(leftX, 1);
+      break;
+    }
+    case 'none':
+    default:
+      break;
+  }
+}
+
 export function drawForestGround(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -335,7 +476,8 @@ export function drawForestGround(
   trunkW: number,
   palette: BiomePalette,
   time: number,
-  seasonalTheme: SeasonalThemeId = 'none'
+  seasonalTheme: SeasonalThemeId = 'none',
+  customTheme?: CustomThemeBlueprint | null
 ): void {
   if (baseY > h + 40) return;
 
@@ -344,12 +486,53 @@ export function drawForestGround(
   const isImlek = seasonalTheme === 'angpao';
   const isLentera = seasonalTheme === 'lentera';
   const isMerdeka = seasonalTheme === 'merdeka';
+  const isCustom = seasonalTheme === 'ai_custom' && Boolean(customTheme);
 
   // Full-width earth foundation
-  px(ctx, 0, baseY + 6, w, h - baseY + 20, isSnow ? '#1e354d' : isLebaran ? '#4a3520' : palette.earthDark);
-  px(ctx, 0, baseY + 12, w, 12, isSnow ? '#2d4e6e' : isLebaran ? '#694b2d' : palette.earthMid);
+  px(
+    ctx,
+    0,
+    baseY + 6,
+    w,
+    h - baseY + 20,
+    isCustom
+      ? customTheme!.groundDark
+      : isSnow
+        ? '#1e354d'
+        : isLebaran
+          ? '#4a3520'
+          : palette.earthDark
+  );
+  px(
+    ctx,
+    0,
+    baseY + 12,
+    w,
+    12,
+    isCustom
+      ? customTheme!.groundMid
+      : isSnow
+        ? '#2d4e6e'
+        : isLebaran
+          ? '#694b2d'
+          : palette.earthMid
+  );
 
-  if (isSnow) {
+  if (isCustom && customTheme) {
+    px(ctx, 0, baseY + 1, w, 9, customTheme.groundMid);
+    px(ctx, 0, baseY + 1, w, 5, customTheme.groundTop);
+    px(ctx, 0, baseY + 1, w, 2, customTheme.accentSecondary);
+    for (let gx = 6; gx < w; gx += 20) {
+      px(
+        ctx,
+        gx,
+        baseY - 1,
+        10,
+        3,
+        gx % 40 === 0 ? customTheme.accentPrimary : customTheme.groundTop
+      );
+    }
+  } else if (isSnow) {
     // Crisp snow-blanketed ground!
     px(ctx, 0, baseY + 1, w, 10, '#a5d8ff');
     px(ctx, 0, baseY + 1, w, 6, '#e7f5ff');
@@ -406,7 +589,9 @@ export function drawForestGround(
 
   const flicker = Math.sin(time * 7) > -0.2;
 
-  if (isSnow) {
+  if (isCustom && customTheme) {
+    drawCustomGroundProps(ctx, w, centerX, baseY, halfT, time, customTheme);
+  } else if (isSnow) {
     // 1 pixel-art Christmas tree + gifts on the right side
     const treeX = centerX + halfT + 50;
     if (treeX < w - 20) {
@@ -557,7 +742,8 @@ export function drawBranch(
   palette: BiomePalette,
   time: number,
   dangerProximity: number,
-  seasonalTheme: SeasonalThemeId = 'none'
+  seasonalTheme: SeasonalThemeId = 'none',
+  customTheme?: CustomThemeBlueprint | null
 ): void {
   const dir = side === 'left' ? -1 : 1;
   const attachX = Math.round(centerX + dir * (trunkW / 2 - 1));
@@ -638,6 +824,9 @@ export function drawBranch(
     // Light crisp snow dusting along branch top
     drawRect(15, -12, 14, 2, '#f8fafc');
     drawRect(33, -16, 13, 2, '#e7f5ff');
+  } else if (seasonalTheme === 'ai_custom' && customTheme?.branchTintEnabled && style !== 'thorn') {
+    drawRect(15, -12, 14, 2, customTheme.branchTint);
+    drawRect(33, -16, 13, 2, customTheme.accentSecondary);
   }
 }
 
@@ -853,11 +1042,111 @@ export function drawSeasonalAtmosphere(
   w: number,
   h: number,
   time: number,
-  theme: SeasonalThemeId
+  theme: SeasonalThemeId,
+  customTheme?: CustomThemeBlueprint | null
 ): void {
   if (theme === 'none') return;
   if (theme === 'snow') {
     drawSnowfall(ctx, w, h, time);
+    return;
+  }
+
+  if (theme === 'ai_custom' && customTheme) {
+    // Top garland / corner accents
+    const sway = Math.round(Math.sin(time * 2.2));
+    if (customTheme.garland === 'bunting') {
+      const step = 18;
+      for (let gx = 0; gx < w + step; gx += step) {
+        const t = gx / Math.max(1, w);
+        const sag = Math.round(Math.sin(t * Math.PI) * 10);
+        const cy = 6 + sag;
+        px(ctx, gx, cy, step, 1, '#1a1423');
+        px(
+          ctx,
+          gx + 3,
+          cy + 1,
+          10,
+          5,
+          gx % (step * 2) === 0 ? customTheme.accentPrimary : customTheme.accentSecondary
+        );
+        px(ctx, gx + 5, cy + 6, 6, 3, customTheme.sunCore);
+      }
+    } else if (customTheme.garland === 'hearts') {
+      drawMiniHeartPixel(ctx, 18, 12 + sway, customTheme.accentPrimary, '#fff0f6');
+      drawMiniHeartPixel(ctx, w - 18, 12 - sway, customTheme.accentPrimary, '#fff0f6');
+      drawMiniHeartPixel(ctx, 36, 18 - sway, customTheme.accentSecondary, '#ffffff');
+      drawMiniHeartPixel(ctx, w - 36, 18 + sway, customTheme.accentSecondary, '#ffffff');
+    } else if (customTheme.garland === 'lanterns') {
+      px(ctx, 14, 4, 8, 10, customTheme.accentPrimary);
+      px(ctx, 16, 6, 4, 6, customTheme.accentSecondary);
+      px(ctx, w - 22, 4, 8, 10, customTheme.accentPrimary);
+      px(ctx, w - 20, 6, 4, 6, customTheme.accentSecondary);
+    } else if (customTheme.garland === 'petals') {
+      px(ctx, 4, 6, 20, 4, '#5e2c3a');
+      px(ctx, w - 24, 6, 20, 4, '#5e2c3a');
+      px(ctx, 8, 10, 6, 4, customTheme.accentPrimary);
+      px(ctx, 18, 8, 5, 4, customTheme.accentSecondary);
+      px(ctx, w - 14, 10, 6, 4, customTheme.accentPrimary);
+      px(ctx, w - 23, 8, 5, 4, customTheme.accentSecondary);
+    } else if (customTheme.garland === 'bubbles') {
+      px(ctx, 14, 12 + sway, 6, 6, 'rgba(255,255,255,0.28)');
+      px(ctx, 15, 13 + sway, 2, 2, '#e3fafc');
+      px(ctx, w - 20, 14 - sway, 7, 7, 'rgba(255,255,255,0.28)');
+      px(ctx, w - 19, 15 - sway, 2, 2, '#e3fafc');
+    } else if (customTheme.garland === 'stars') {
+      px(ctx, 18, 0, 1, 10 + sway, '#ffffff');
+      px(ctx, 16, 10 + sway, 5, 5, customTheme.accentSecondary);
+      px(ctx, w - 19, 0, 1, 12 - sway, '#ffffff');
+      px(ctx, w - 21, 12 - sway, 5, 5, customTheme.accentSecondary);
+    }
+
+    // Falling or rising particles
+    const pt = customTheme.particle;
+    if (pt !== 'none') {
+      const count = pt === 'rain' ? 20 : 14;
+      for (let i = 0; i < count; i++) {
+        const baseX = (i * 67 + 23) % w;
+        const baseY = (i * 47 + 17) % h;
+        const rising = pt === 'bubbles' || pt === 'embers';
+        const speedY = rising ? -(16 + (i % 4) * 5) : pt === 'rain' ? 68 + (i % 3) * 14 : 15 + (i % 4) * 5;
+        const speedX = pt === 'rain' ? -12 : -5 + (i % 3) * 4;
+        const drift = Math.sin(time * 1.8 + i * 1.1) * (pt === 'rain' ? 0 : 7);
+        const fx = Math.round(((baseX + time * speedX + drift) % w + w) % w);
+        const fy = Math.round(((baseY + time * speedY) % h + h) % h);
+
+        if (pt === 'hearts') {
+          drawMiniHeartPixel(
+            ctx,
+            fx,
+            fy,
+            i % 2 === 0 ? customTheme.accentPrimary : customTheme.pickupPrimary,
+            '#fff0f6'
+          );
+        } else if (pt === 'bubbles') {
+          const sz = i % 3 === 0 ? 5 : 4;
+          ctx.fillStyle = 'rgba(200, 248, 255, 0.25)';
+          ctx.fillRect(fx, fy, sz, sz);
+          px(ctx, fx, fy, 1, 1, '#ffffff');
+        } else if (pt === 'petals') {
+          px(ctx, fx, fy, 4, 2, i % 2 === 0 ? customTheme.accentPrimary : '#ffd6e7');
+        } else if (pt === 'sparkles') {
+          if (Math.sin(time * 5 + i) > -0.2) {
+            px(ctx, fx, fy - 1, 1, 3, customTheme.accentSecondary);
+            px(ctx, fx - 1, fy, 3, 1, '#ffffff');
+          }
+        } else if (pt === 'embers') {
+          px(ctx, fx, fy, 2, 3, i % 2 === 0 ? customTheme.accentPrimary : customTheme.accentSecondary);
+        } else if (pt === 'leaves') {
+          px(ctx, fx, fy, 4, 3, i % 2 === 0 ? customTheme.accentPrimary : customTheme.accentSecondary);
+        } else if (pt === 'stars') {
+          px(ctx, fx, fy, 2, 2, i % 2 === 0 ? '#ffffff' : customTheme.accentSecondary);
+        } else if (pt === 'snow') {
+          px(ctx, fx, fy, i % 3 === 0 ? 3 : 2, i % 3 === 0 ? 3 : 2, '#f1f5f9');
+        } else if (pt === 'rain') {
+          px(ctx, fx, fy, 1, 6, customTheme.accentSecondary);
+        }
+      }
+    }
     return;
   }
 
@@ -919,14 +1208,15 @@ export function drawSeasonalAtmosphere(
 }
 
 /**
- * Draws the pickup matching the active seasonal event (Snowflake / Ketupat / Angpao / Lentera / Merdeka).
+ * Draws the pickup matching the active seasonal event (Snowflake / Ketupat / Angpao / Lentera / Merdeka / AI Custom).
  */
 export function drawSeasonalPickup(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   time: number,
-  theme: SeasonalThemeId
+  theme: SeasonalThemeId,
+  customTheme?: CustomThemeBlueprint | null
 ): void {
   if (theme === 'snow' || theme === 'none') {
     drawSnowflakePickup(ctx, x, y, time);
@@ -935,6 +1225,84 @@ export function drawSeasonalPickup(
   const bob = Math.round(Math.sin(time * 4.5 + y * 0.05) * 2);
   const cx = Math.round(x);
   const cy = Math.round(y + bob);
+
+  if (theme === 'ai_custom' && customTheme) {
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = customTheme.pickupGlow;
+    ctx.fillRect(cx - 9, cy - 9, 18, 18);
+    ctx.globalAlpha = 1;
+
+    switch (customTheme.pickupShape) {
+      case 'heart':
+        px(ctx, cx - 6, cy - 5, 5, 5, '#1c0b14');
+        px(ctx, cx + 1, cy - 5, 5, 5, '#1c0b14');
+        px(ctx, cx - 5, cy - 1, 10, 4, '#1c0b14');
+        px(ctx, cx - 3, cy + 3, 6, 3, '#1c0b14');
+        px(ctx, cx - 5, cy - 4, 4, 4, customTheme.pickupPrimary);
+        px(ctx, cx + 1, cy - 4, 4, 4, customTheme.pickupPrimary);
+        px(ctx, cx - 4, cy - 2, 8, 4, customTheme.pickupPrimary);
+        px(ctx, cx - 2, cy + 2, 4, 3, customTheme.pickupPrimary);
+        px(ctx, cx - 4, cy - 3, 2, 2, customTheme.pickupSecondary);
+        return;
+      case 'pearl':
+        px(ctx, cx - 6, cy - 6, 12, 12, '#0b1e33');
+        px(ctx, cx - 5, cy - 5, 10, 10, customTheme.pickupPrimary);
+        px(ctx, cx - 3, cy - 4, 6, 6, customTheme.pickupSecondary);
+        px(ctx, cx - 2, cy - 3, 2, 2, '#ffffff');
+        return;
+      case 'shell':
+        px(ctx, cx - 7, cy - 4, 14, 9, '#0b1e33');
+        px(ctx, cx - 6, cy - 3, 12, 7, customTheme.pickupPrimary);
+        px(ctx, cx - 3, cy - 5, 6, 4, customTheme.pickupPrimary);
+        px(ctx, cx - 4, cy - 1, 2, 4, customTheme.pickupSecondary);
+        px(ctx, cx, cy - 2, 2, 5, customTheme.pickupSecondary);
+        px(ctx, cx + 3, cy - 1, 2, 4, customTheme.pickupSecondary);
+        return;
+      case 'sakura':
+        px(ctx, cx - 2, cy - 6, 4, 12, customTheme.pickupPrimary);
+        px(ctx, cx - 6, cy - 2, 12, 4, customTheme.pickupPrimary);
+        px(ctx, cx - 4, cy - 4, 8, 8, customTheme.pickupSecondary);
+        px(ctx, cx - 1, cy - 1, 2, 2, '#ffd43b');
+        return;
+      case 'crystal':
+        px(ctx, cx - 2, cy - 7, 4, 14, '#120b1c');
+        px(ctx, cx - 5, cy - 4, 10, 8, '#120b1c');
+        px(ctx, cx - 1, cy - 6, 2, 12, customTheme.pickupPrimary);
+        px(ctx, cx - 4, cy - 3, 8, 6, customTheme.pickupPrimary);
+        px(ctx, cx - 2, cy - 3, 3, 4, customTheme.pickupSecondary);
+        px(ctx, cx - 1, cy - 4, 1, 2, '#ffffff');
+        return;
+      case 'candy':
+        px(ctx, cx - 8, cy - 3, 4, 6, customTheme.pickupSecondary);
+        px(ctx, cx + 4, cy - 3, 4, 6, customTheme.pickupSecondary);
+        px(ctx, cx - 5, cy - 5, 10, 10, '#1c0b10');
+        px(ctx, cx - 4, cy - 4, 8, 8, customTheme.pickupPrimary);
+        px(ctx, cx - 2, cy - 2, 4, 4, customTheme.pickupSecondary);
+        return;
+      case 'lantern':
+        px(ctx, cx - 3, cy - 7, 6, 2, '#1c0b10');
+        px(ctx, cx - 5, cy - 5, 10, 10, '#1c0b10');
+        px(ctx, cx - 4, cy - 4, 8, 8, customTheme.pickupPrimary);
+        px(ctx, cx - 2, cy - 2, 4, 4, customTheme.pickupSecondary);
+        px(ctx, cx - 3, cy + 5, 6, 2, customTheme.accentSecondary);
+        return;
+      case 'leaf':
+        px(ctx, cx - 5, cy - 5, 10, 10, '#120b1c');
+        px(ctx, cx - 4, cy - 3, 8, 6, customTheme.pickupPrimary);
+        px(ctx, cx - 2, cy - 4, 5, 4, customTheme.pickupSecondary);
+        px(ctx, cx, cy - 1, 1, 6, '#3d240e');
+        return;
+      case 'star':
+      case 'orb':
+      default:
+        px(ctx, cx - 2, cy - 7, 4, 14, '#120b1c');
+        px(ctx, cx - 7, cy - 2, 14, 4, '#120b1c');
+        px(ctx, cx - 1, cy - 6, 2, 12, customTheme.pickupPrimary);
+        px(ctx, cx - 6, cy - 1, 12, 2, customTheme.pickupPrimary);
+        px(ctx, cx - 2, cy - 2, 4, 4, customTheme.pickupSecondary);
+        return;
+    }
+  }
 
   if (theme === 'ketupat') {
     ctx.fillStyle = 'rgba(99, 230, 190, 0.24)';

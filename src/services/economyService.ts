@@ -37,6 +37,7 @@ import {
   SeasonalEventConfig,
   SeasonalThemeId,
 } from '../game/events';
+import { sanitizeCustomThemeBlueprint } from '../game/themeBlueprint';
 import { expRequiredForAccountLevel, getAccountLevelInfo } from '../game/levels';
 import { expRequiredForGuildLevel } from '../game/guild';
 import { getBiomeForHeight } from '../game/logic';
@@ -195,12 +196,17 @@ export function subscribeGlobalEvents(
       const rawSeasonal = d.seasonalEvent as Record<string, unknown> | null | undefined;
       let seasonalEvent: SeasonalEventConfig | null = null;
       if (rawSeasonal && typeof rawSeasonal === 'object' && typeof rawSeasonal.theme === 'string') {
+        const themeId = rawSeasonal.theme as SeasonalThemeId;
         seasonalEvent = {
           active: Boolean(rawSeasonal.active),
           title: String(rawSeasonal.title || ''),
-          theme: rawSeasonal.theme as SeasonalThemeId,
+          theme: themeId,
           tokenName: String(rawSeasonal.tokenName || 'Token'),
           untilMs: typeof rawSeasonal.untilMs === 'number' ? rawSeasonal.untilMs : null,
+          customTheme:
+            themeId === 'ai_custom' && rawSeasonal.customTheme
+              ? sanitizeCustomThemeBlueprint(rawSeasonal.customTheme)
+              : null,
         };
       }
 

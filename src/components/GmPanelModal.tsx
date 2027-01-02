@@ -77,7 +77,21 @@ import {
   resolveBundlePricing,
   resolveSkinPricing,
 } from '../game/skins';
-import { BIOME_PALETTES, drawNinjaSprite, drawTrunkSegment } from '../game/sprites';
+import {
+  CustomThemeBlueprint,
+  applyCustomThemeToPalette,
+  getPickupBadgeSymbol,
+} from '../game/themeBlueprint';
+import {
+  BIOME_PALETTES,
+  drawBranch,
+  drawForestGround,
+  drawNinjaSprite,
+  drawRetroBackground,
+  drawSeasonalAtmosphere,
+  drawSeasonalPickup,
+  drawTrunkSegment,
+} from '../game/sprites';
 import { EMOTES, formatRupiah, getEmoteDef } from '../game/emotes';
 import {
   BanRecord,
@@ -159,6 +173,60 @@ const SkinStudioPreview: React.FC<{ skin: NinjaSkinDef }> = ({ skin }) => {
       width={92}
       height={92}
       className="mx-auto block rounded-xl border-2 border-[#ffd43b]/45 bg-[#140b24]"
+      style={{ imageRendering: 'pixelated' }}
+    />
+  );
+};
+
+// Live animated preview of an AI-generated monthly theme using the real game renderers
+const LiveThemePreviewCanvas: React.FC<{ theme: CustomThemeBlueprint }> = ({ theme }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let rafId = 0;
+    const start = performance.now();
+
+    const draw = (now: number) => {
+      const t = (now - start) / 1000;
+      const w = canvas.width;
+      const h = canvas.height;
+      const palette = applyCustomThemeToPalette(BIOME_PALETTES.dusk, theme);
+      const centerX = Math.round(w / 2);
+      const trunkW = 28;
+      const segH = 30;
+      const baseY = h - 22;
+
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, w, h);
+      drawRetroBackground(ctx, w, h, 0, t, palette, 'dusk', -10);
+      for (let i = 0; i < 6; i++) {
+        drawTrunkSegment(ctx, centerX, baseY - (i + 1) * segH, trunkW, segH, i, palette, i + 1);
+      }
+      drawForestGround(ctx, w, h, centerX, baseY, trunkW, palette, t, 'ai_custom', theme);
+      drawBranch(ctx, centerX, baseY - 3 * segH, trunkW, segH, 'left', 'leafy', palette, t, 0, 'ai_custom', theme);
+      drawBranch(ctx, centerX, baseY - 2 * segH, trunkW, segH, 'right', 'leafy', palette, t, 0, 'ai_custom', theme);
+      if (theme.pickupEnabled) {
+        drawSeasonalPickup(ctx, centerX + 34, baseY - 3 * segH + 14, t, 'ai_custom', theme);
+        drawSeasonalPickup(ctx, centerX - 34, baseY - 2 * segH + 14, t, 'ai_custom', theme);
+      }
+      drawSeasonalAtmosphere(ctx, w, h, t, 'ai_custom', theme);
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafId);
+  }, [theme]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={240}
+      height={150}
+      className="mx-auto block w-full max-w-[260px] rounded-xl border-2 border-fuchsia-300/45 bg-[#120c20]"
       style={{ imageRendering: 'pixelated' }}
     />
   );
@@ -401,6 +469,13 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiDraft, setAiDraft] = useState<NinjaSkinDef | null>(null);
 
+  // AI Monthly Theme & Event Generator state
+  const [themePrompt, setThemePrompt] = useState('');
+  const [themeWantPickup, setThemeWantPickup] = useState<boolean>(true);
+  const [themeGenerating, setThemeGenerating] = useState(false);
+  const [themeError, setThemeError] = useState<string | null>(null);
+  const [themeDraft, setThemeDraft] = useState<CustomThemeBlueprint | null>(null);
+
   // Live GM / Co-GM subscriptions
   const [qrisOrders, setQrisOrders] = useState<QrisOrderDoc[]>([]);
   const [redeemCodes, setRedeemCodes] = useState<RedeemCodeDoc[]>([]);
@@ -573,6 +648,98 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
       );
     } catch (e) {
       flash('err', e instanceof Error ? e.message : 'Gagal menyimpan event musiman.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGenerateAiTheme = async (customPrompt?: string) => {
+    const promptText = (customPrompt ?? themePrompt).trim();
+    if (promptText.length < 3) {
+      setThemeError('Tulis ide tema minimal 3 karakter dulu ya.');
+      return;
+    }
+    setThemeError(null);
+    setThemeGenerating(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setThemeError('Sesi login GM Utama belum aktif. Silakan login ulang.');
+        return;
+      }
+      const res = await fetch('/api/generate-theme', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ prompt: promptText, pickupEnabled: themeWantPickup }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        theme?: CustomThemeBlueprint;
+        error?: string;
+      };
+      if (!res.ok || !data.theme) {
+        setThemeError(data.error || 'Gagal merancang tema dengan AI.');
+        return;
+      }
+      setThemeDraft(data.theme);
+      flash('ok', `Tema "${data.theme.title}" siap dicek! Klik Aktifkan Tema bila sudah cocok.`);
+    } catch {
+      setThemeError('Tidak dapat terhubung ke server AI. Pastikan server berjalan dan coba lagi.');
+    } finally {
+      setThemeGenerating(false);
+    }
+  };
+
+  const handleActivateAiTheme = async (themeToActivate: CustomThemeBlueprint) => {
+    setBusy(true);
+    try {
+      await updateGlobalEvents(
+        {
+          ...eventsConfig,
+          snowEnabled: false,
+          snowUntilMs: null,
+          seasonalEvent: {
+            active: true,
+            theme: 'ai_custom',
+            title: themeToActivate.title.trim() || 'Event Spesial',
+            tokenName: themeToActivate.tokenName.trim() || 'Token',
+            untilMs: null,
+            customTheme: themeToActivate,
+          },
+        },
+        { asCoGm: isCoGmOnly }
+      );
+      setThemeDraft(null);
+      setSeasonalTheme('ai_custom');
+      setSeasonalTitle(themeToActivate.title);
+      setSeasonalToken(themeToActivate.tokenName);
+      flash('ok', `Tema "${themeToActivate.title}" langsung aktif untuk semua pemain!`);
+    } catch (e) {
+      flash('err', e instanceof Error ? e.message : 'Gagal mengaktifkan tema AI.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearSeasonalTheme = async () => {
+    setBusy(true);
+    try {
+      await updateGlobalEvents(
+        {
+          ...eventsConfig,
+          snowEnabled: false,
+          snowUntilMs: null,
+          seasonalEvent: null,
+        },
+        { asCoGm: isCoGmOnly }
+      );
+      setThemeDraft(null);
+      setSeasonalTheme('none');
+      flash('ok', 'Tema event dihapus & tampilan kembali normal!');
+    } catch (e) {
+      flash('err', e instanceof Error ? e.message : 'Gagal menghapus tema event.');
     } finally {
       setBusy(false);
     }
@@ -1040,6 +1207,187 @@ export const GmPanelModal: React.FC<GmPanelModalProps> = ({
                     Tutup
                   </button>
                 </div>
+
+                {/* AI Monthly Theme & Event Generator */}
+                {!isCoGmOnly && (
+                  <div className="mt-3 rounded-xl border border-fuchsia-400/40 bg-[#1a132c] p-2.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-pixel text-[9px] text-fuchsia-300">
+                        <Wand2 className="h-3.5 w-3.5" />
+                        TEMA AI BULANAN
+                      </span>
+                      {eventsConfig.seasonalEvent?.active &&
+                        eventsConfig.seasonalEvent.theme === 'ai_custom' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleClearSeasonalTheme()}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-400/50 bg-rose-950/70 px-2 py-0.5 text-[9px] font-bold text-rose-200 hover:bg-rose-900/70"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Hapus Tema
+                          </button>
+                        )}
+                    </div>
+                    <p className="text-[10px] leading-relaxed text-fuchsia-100/75">
+                      Ketik konsep event bulan ini (mis. Valentine ambil Love, Kerajaan Air bawah laut, Sakura, Halloween). Bisa pakai item collectible atau hanya wallpaper &amp; suasana saja, dan bisa diganti atau dihapus kapan saja.
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: 'Valentine (Love)', prompt: 'Tema Valentine romantis pink ungu dengan gerbang hati dan item Love' },
+                        { label: 'Kerajaan Air', prompt: 'Tema Kerajaan Air bawah laut biru toska dengan istana karang, gelembung, dan Mutiara' },
+                        { label: 'Sakura Jepang', prompt: 'Tema Sakura Jepang senja dengan kelopak bunga jatuh dan pohon sakura' },
+                        { label: 'Halloween', prompt: 'Tema Halloween malam ungu oranye dengan labu menyala dan Permen' },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          disabled={themeGenerating}
+                          onClick={() => setThemePrompt(preset.prompt)}
+                          className="rounded-md border border-fuchsia-300/30 bg-fuchsia-950/50 px-2 py-1 text-[9px] font-semibold text-fuchsia-100 hover:bg-fuchsia-900/60"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      value={themePrompt}
+                      onChange={(e) => setThemePrompt(e.target.value)}
+                      rows={2}
+                      placeholder="Contoh: tema Kerajaan Air bawah laut dengan gelembung dan mutiara..."
+                      className="w-full rounded-lg border border-white/15 bg-[#0f0b1c] px-2.5 py-1.5 text-xs text-white placeholder:text-white/35"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setThemeWantPickup(true)}
+                        className={`rounded-lg border px-2 py-1.5 text-[10px] font-bold transition ${
+                          themeWantPickup
+                            ? 'border-fuchsia-300 bg-fuchsia-600/35 text-white'
+                            : 'border-white/15 bg-[#0f0b1c] text-white/55'
+                        }`}
+                      >
+                        Ada Item Diambil
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setThemeWantPickup(false)}
+                        className={`rounded-lg border px-2 py-1.5 text-[10px] font-bold transition ${
+                          !themeWantPickup
+                            ? 'border-sky-300 bg-sky-600/35 text-white'
+                            : 'border-white/15 bg-[#0f0b1c] text-white/55'
+                        }`}
+                      >
+                        Wallpaper Saja
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={themeGenerating || busy}
+                      onClick={() => void handleGenerateAiTheme()}
+                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-fuchsia-500 py-2 text-xs font-bold text-[#14081c] hover:bg-fuchsia-400 disabled:opacity-60"
+                    >
+                      {themeGenerating ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          AI sedang merancang tema...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Buat Tema dengan AI
+                        </>
+                      )}
+                    </button>
+                    {themeError && (
+                      <p className="rounded-lg border border-rose-400/40 bg-rose-950/60 px-2.5 py-1.5 text-[10px] text-rose-200">
+                        {themeError}
+                      </p>
+                    )}
+
+                    {/* Currently active AI theme summary */}
+                    {!themeDraft &&
+                      eventsConfig.seasonalEvent?.active &&
+                      eventsConfig.seasonalEvent.theme === 'ai_custom' &&
+                      eventsConfig.seasonalEvent.customTheme && (
+                        <div className="space-y-2 rounded-xl border border-emerald-400/35 bg-[#111926] p-2">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="font-bold text-emerald-300">
+                              SEDANG AKTIF: {eventsConfig.seasonalEvent.customTheme.title}
+                            </span>
+                            <span className="text-white/60">
+                              {eventsConfig.seasonalEvent.customTheme.pickupEnabled
+                                ? `${getPickupBadgeSymbol(eventsConfig.seasonalEvent.customTheme.pickupShape)} ${eventsConfig.seasonalEvent.customTheme.tokenName}`
+                                : 'Wallpaper'}
+                            </span>
+                          </div>
+                          <LiveThemePreviewCanvas theme={eventsConfig.seasonalEvent.customTheme} />
+                        </div>
+                      )}
+
+                    {/* Draft AI theme preview & edit */}
+                    {themeDraft && (
+                      <div className="space-y-2 rounded-xl border border-[#ffd43b]/45 bg-[#120d22] p-2.5">
+                        <LiveThemePreviewCanvas theme={themeDraft} />
+                        <p className="text-center text-[10px] text-fuchsia-100/80">
+                          {themeDraft.description}
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            value={themeDraft.title}
+                            onChange={(e) =>
+                              setThemeDraft({ ...themeDraft, title: e.target.value.slice(0, 42) })
+                            }
+                            placeholder="Judul Event"
+                            className="rounded-lg border border-white/15 bg-[#0f1722] px-2 py-1 text-xs"
+                          />
+                          <input
+                            value={themeDraft.tokenName}
+                            disabled={!themeDraft.pickupEnabled}
+                            onChange={(e) =>
+                              setThemeDraft({
+                                ...themeDraft,
+                                tokenName: e.target.value.slice(0, 18),
+                              })
+                            }
+                            placeholder="Nama Item"
+                            className="rounded-lg border border-white/15 bg-[#0f1722] px-2 py-1 text-xs disabled:opacity-45"
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 text-[10px] font-semibold text-fuchsia-100">
+                          <input
+                            type="checkbox"
+                            checked={themeDraft.pickupEnabled}
+                            onChange={(e) =>
+                              setThemeDraft({ ...themeDraft, pickupEnabled: e.target.checked })
+                            }
+                            className="h-3.5 w-3.5 accent-fuchsia-400"
+                          />
+                          Munculkan item {themeDraft.pickupEnabled ? `${getPickupBadgeSymbol(themeDraft.pickupShape)} ${themeDraft.tokenName}` : ''} di pohon
+                        </label>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleActivateAiTheme(themeDraft)}
+                            className="flex-1 rounded-lg bg-emerald-500 py-1.5 text-xs font-bold text-[#092017] hover:bg-emerald-400"
+                          >
+                            Aktifkan Tema Ini
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setThemeDraft(null)}
+                            className="rounded-lg border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-bold text-white/80"
+                          >
+                            Buang
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {!isCoGmOnly && (
                   <div className="mt-2 rounded-lg border border-sky-400/30 bg-[#101c28] p-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2 text-[10px]">

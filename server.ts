@@ -21,6 +21,10 @@ import {
   SKIN_AI_JSON_SCHEMA,
   sanitizeGeneratedSkinBlueprint,
 } from './src/game/skinBlueprint.ts';
+import {
+  THEME_AI_JSON_SCHEMA,
+  sanitizeCustomThemeBlueprint,
+} from './src/game/themeBlueprint.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
@@ -596,6 +600,137 @@ async function handleGenerateSkin(req: Request, res: Response): Promise<void> {
   }
 }
 
+const THEME_SYSTEM_INSTRUCTION = [
+  'Kamu adalah art director game pixel-art 2D "Kage Climb" (game ninja panjat pohon vertikal di HP).',
+  'Tugasmu merancang TEMA & EVENT BULANAN lengkap berdasarkan permintaan GM (contoh: Valentine, Kerajaan Air, Sakura Jepang, Halloween, Festival Bintang, Gurun Emas, Neon Cyber).',
+  '',
+  '=== ATURAN PALET & SUASANA ===',
+  '1. Buat gradasi langit yang indah dan kontras tinggi agar batang pohon & ninja tetap jelas terlihat:',
+  '   - `skyTop`: warna paling gelap/dalam di atas, `skyMid`: transisi kaya warna, `skyBottom`: horizon terang/glow.',
+  '   - `mountainFar` & `mountainNear`: siluet harmonis di bawah langit (lebih gelap dari `skyBottom`).',
+  '   - `groundDark`, `groundMid`, `groundTop`: tanah/pasir/karang/rumput yang menyatu dengan tema.',
+  '2. Contoh arah tema populer:',
+  '   - Valentine / Cinta: langit ungu-magenta-pink, `particle: "hearts"`, `prop: "heart_arch"`, `garland: "hearts"`, `pickupShape: "heart"`, `tokenName: "Love"`, `branchTintEnabled: true`, `branchTint: "#ff8fab"`.',
+  '   - Kerajaan Air / Bawah Laut: langit biru tua-toska-aqua, `particle: "bubbles"`, `prop: "coral_castle"`, `garland: "bubbles"`, `pickupShape: "pearl"` atau `"shell"`, `tokenName: "Mutiara"`, `branchTintEnabled: true`, `branchTint: "#66d9e8"`.',
+  '   - Sakura Jepang: langit senja ungu lembut-pink, `particle: "petals"`, `prop: "sakura_tree"`, `garland: "petals"`, `pickupShape: "sakura"`, `tokenName: "Sakura"`, `branchTintEnabled: true`, `branchTint: "#ffb3c6"`.',
+  '   - Halloween: langit malam ungu tua-oranye gelap, `particle: "embers"` atau `"leaves"`, `prop: "pumpkin_patch"`, `garland: "lanterns"`, `pickupShape: "candy"`, `tokenName: "Permen"`, `branchTintEnabled: true`, `branchTint: "#ff922b"`.',
+  '3. Jika prompt menyebutkan "hanya wallpaper", "tanpa item", "background saja", atau "tanpa token": set `pickupEnabled: false`.',
+  '4. Semua warna wajib format hex 6 digit `#RRGGBB`.',
+  '5. Gunakan bahasa Indonesia yang singkat dan ramah untuk `title`, `description`, dan `tokenName`.',
+  '6. Jawab HANYA JSON sesuai skema.',
+].join('\n');
+
+async function handleGenerateTheme(req: Request, res: Response): Promise<void> {
+  const authResult = await verifyGmBearerToken(req);
+  if (!authResult.ok) {
+    res.status(authResult.status).json({ error: authResult.message });
+    return;
+  }
+
+  const rateKey = `theme:${authResult.email}:${req.ip || 'unknown'}`;
+  if (!checkRateLimit(rateKey)) {
+    res.status(429).json({
+      error: 'Terlalu banyak permintaan AI dalam 1 menit. Tunggu sebentar ya.',
+    });
+    return;
+  }
+
+  const body = (req.body as { prompt?: unknown; pickupEnabled?: unknown } | undefined) ?? {};
+  if (typeof body.prompt !== 'string') {
+    res.status(400).json({ error: 'Prompt tema harus berupa teks.' });
+    return;
+  }
+  const prompt = body.prompt.replace(/\s+/g, ' ').trim();
+  if (prompt.length < 3 || prompt.length > 300) {
+    res.status(400).json({ error: 'Prompt tema harus antara 3 sampai 300 karakter.' });
+    return;
+  }
+
+  const hasExplicitPickupFlag = typeof body.pickupEnabled === 'boolean';
+  const explicitPickup = hasExplicitPickupFlag ? (body.pickupEnabled as boolean) : undefined;
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim() ?? '';
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    res.status(503).json({
+      error:
+        'Secret GEMINI_API_KEY belum diatur di Pengaturan > Secrets. Tambahkan key Gemini di sana lalu coba lagi.',
+    });
+    return;
+  }
+
+  const modeNote =
+    explicitPickup === false
+      ? 'PENTING: Mode yang diminta GM adalah WALLPAPER & SUASANA SAJA (pickupEnabled: false, tanpa item diambil di pohon).'
+      : explicitPickup === true
+        ? 'PENTING: Mode yang diminta GM menyertakan ITEM EVENT yang bisa diambil di pohon (pickupEnabled: true).'
+        : 'Tentukan pickupEnabled secara otomatis sesuai permintaan GM (true jika ada item/token, false jika wallpaper saja).';
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: `Rancang tema event bulanan Kage Climb sesuai deskripsi berikut: "${prompt}". ${modeNote}`,
+      system_instruction: THEME_SYSTEM_INSTRUCTION,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: THEME_AI_JSON_SCHEMA,
+      },
+      store: false,
+    });
+
+    const rawText = interaction.output_text?.trim() ?? '';
+    if (!rawText) {
+      res.status(502).json({
+        error: 'Model AI tidak mengembalikan desain tema. Coba perjelas prompt lalu ulangi.',
+      });
+      return;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      res.status(502).json({
+        error: 'Format hasil tema AI tidak valid. Silakan klik Buat Tema lagi.',
+      });
+      return;
+    }
+
+    const theme = sanitizeCustomThemeBlueprint(parsed);
+    if (explicitPickup !== undefined) {
+      theme.pickupEnabled = explicitPickup;
+    }
+    res.status(200).json({ theme });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const statusMatch = msg.match(/\b(400|401|403|404|429|500|503)\b/);
+    const code = statusMatch ? Number(statusMatch[1]) : 502;
+    console.error('[api/generate-theme] error:', code, msg.slice(0, 220));
+
+    if (code === 401 || code === 403) {
+      res.status(502).json({
+        error:
+          'GEMINI_API_KEY di Pengaturan > Secrets tidak valid atau ditolak. Periksa kembali key tersebut.',
+      });
+      return;
+    }
+    if (code === 429) {
+      res.status(429).json({
+        error: 'Kuota AI sedang penuh / rate limit tercapai. Tunggu beberapa saat lalu coba lagi.',
+      });
+      return;
+    }
+    res.status(502).json({
+      error: 'Gagal menghubungi layanan AI saat merancang tema. Coba lagi sebentar.',
+    });
+  }
+}
+
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
@@ -610,6 +745,9 @@ async function startServer(): Promise<void> {
   app.use('/api', express.json({ limit: '32kb' }));
   app.post('/api/generate-skin', (req, res) => {
     void handleGenerateSkin(req, res);
+  });
+  app.post('/api/generate-theme', (req, res) => {
+    void handleGenerateTheme(req, res);
   });
   app.post('/api/auth/telegram', (req, res) => {
     void handleTelegramAuth(req, res);

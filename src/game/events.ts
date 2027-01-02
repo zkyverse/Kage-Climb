@@ -1,7 +1,18 @@
 import type { BotConfig } from './bots';
 import type { ShopBundleDef, SkinPriceOverride } from './skins';
+import {
+  CustomThemeBlueprint,
+  sanitizeCustomThemeBlueprint,
+} from './themeBlueprint';
 
-export type SeasonalThemeId = 'none' | 'snow' | 'ketupat' | 'angpao' | 'lentera' | 'merdeka';
+export type SeasonalThemeId =
+  | 'none'
+  | 'snow'
+  | 'ketupat'
+  | 'angpao'
+  | 'lentera'
+  | 'merdeka'
+  | 'ai_custom';
 
 export interface SeasonalEventConfig {
   active: boolean;
@@ -9,6 +20,7 @@ export interface SeasonalEventConfig {
   theme: SeasonalThemeId;
   tokenName: string;
   untilMs: number | null;
+  customTheme?: CustomThemeBlueprint | null;
 }
 
 export interface BroadcastBannerConfig {
@@ -91,6 +103,7 @@ export const SEASONAL_THEME_META: Record<
   angpao: { label: 'Imlek (Lampion)', icon: '🏮', tokenDefault: 'Angpao', accent: '#ff6b6b' },
   lentera: { label: 'Lentera Emas', icon: '✨', tokenDefault: 'Lentera', accent: '#ffd43b' },
   merdeka: { label: 'Merdeka 17 Agt', icon: '★', tokenDefault: 'Bintang', accent: '#ff8787' },
+  ai_custom: { label: 'Tema AI Kustom', icon: '✦', tokenDefault: 'Event', accent: '#f783ac' },
 };
 
 // Indonesia Western Time (WIB = UTC+7)
@@ -192,7 +205,15 @@ export function isGuildMissionActive(config: GlobalEventsConfig, nowMs: number):
 export function getEffectiveSeasonalEvent(
   config: GlobalEventsConfig,
   nowMs: number
-): { active: boolean; theme: SeasonalThemeId; title: string; tokenName: string; untilMs: number | null } {
+): {
+  active: boolean;
+  theme: SeasonalThemeId;
+  title: string;
+  tokenName: string;
+  untilMs: number | null;
+  customTheme: CustomThemeBlueprint | null;
+  pickupEnabled: boolean;
+} {
   const ev = config.seasonalEvent;
   if (
     ev &&
@@ -201,12 +222,18 @@ export function getEffectiveSeasonalEvent(
     ev.theme !== 'none' &&
     (ev.untilMs === null || ev.untilMs > nowMs)
   ) {
+    const isCustom = ev.theme === 'ai_custom';
+    const customTheme = isCustom && ev.customTheme ? sanitizeCustomThemeBlueprint(ev.customTheme) : null;
+    const pickupEnabled = isCustom ? (customTheme ? customTheme.pickupEnabled : false) : true;
+    const meta = SEASONAL_THEME_META[ev.theme] ?? SEASONAL_THEME_META.none;
     return {
       active: true,
       theme: ev.theme,
-      title: ev.title || SEASONAL_THEME_META[ev.theme].label,
-      tokenName: ev.tokenName || SEASONAL_THEME_META[ev.theme].tokenDefault,
+      title: ev.title || customTheme?.title || meta.label,
+      tokenName: ev.tokenName || customTheme?.tokenName || meta.tokenDefault,
       untilMs: ev.untilMs,
+      customTheme,
+      pickupEnabled,
     };
   }
   if (isSnowEventActive(config, nowMs)) {
@@ -216,6 +243,8 @@ export function getEffectiveSeasonalEvent(
       title: 'Event Salju',
       tokenName: 'Salju',
       untilMs: config.snowUntilMs,
+      customTheme: null,
+      pickupEnabled: true,
     };
   }
   return {
@@ -224,6 +253,8 @@ export function getEffectiveSeasonalEvent(
     title: '',
     tokenName: 'Token',
     untilMs: null,
+    customTheme: null,
+    pickupEnabled: false,
   };
 }
 

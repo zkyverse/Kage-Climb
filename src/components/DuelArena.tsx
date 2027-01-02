@@ -4,6 +4,11 @@ import { BotDuelState, createBotDuelState, stepBotDuel } from '../game/bots';
 import { EmoteId, getEmoteDef } from '../game/emotes';
 import { SeasonalThemeId } from '../game/events';
 import {
+  CustomThemeBlueprint,
+  applyCustomThemeToPalette,
+  getPickupBadgeSymbol,
+} from '../game/themeBlueprint';
+import {
   attemptClimb,
   createInitialGameState,
   createSeededRng,
@@ -54,6 +59,7 @@ interface DuelArenaProps {
   snowActive?: boolean;
   soulActive?: boolean;
   seasonalTheme?: SeasonalThemeId;
+  customTheme?: CustomThemeBlueprint | null;
   isGuildWar?: boolean;
   onTrophiesUpdated: (nextTrophies: number) => void;
   onWalletUpdated?: (wallet: {
@@ -158,6 +164,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   snowActive = false,
   soulActive = false,
   seasonalTheme,
+  customTheme = null,
   isGuildWar = false,
   isCoGm = false,
   onTrophiesUpdated,
@@ -180,6 +187,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
   const resolvedTheme: SeasonalThemeId = seasonalTheme ?? (snowActive ? 'snow' : 'none');
   const seasonalThemeRef = useRef<SeasonalThemeId>(resolvedTheme);
   seasonalThemeRef.current = resolvedTheme;
+  const customThemeRef = useRef<CustomThemeBlueprint | null>(customTheme);
+  customThemeRef.current = resolvedTheme === 'ai_custom' ? customTheme : null;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioRef = useRef<RetroAudioEngine | null>(null);
@@ -737,8 +746,14 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
 
     if (result.collectedSnowflake) {
       const snowX = cx + (side === 'left' ? -PLAYER_OFFSET_X : PLAYER_OFFSET_X);
-      spawnBurst(1, snowX, LANE_PLAYER_Y - 10, 12, ['#d0ebff', '#74c0fc', '#ffffff'], 100);
-      spawnFloatText(1, snowX, LANE_PLAYER_Y - 24, '❄+1', '#a5d8ff');
+      const ct = seasonalThemeRef.current === 'ai_custom' ? customThemeRef.current : null;
+      const burstColors = ct
+        ? [ct.pickupPrimary, ct.pickupSecondary, '#ffffff']
+        : ['#d0ebff', '#74c0fc', '#ffffff'];
+      const badge = ct ? `${getPickupBadgeSymbol(ct.pickupShape)}+1` : '❄+1';
+      const txtColor = ct ? ct.pickupSecondary : '#a5d8ff';
+      spawnBurst(1, snowX, LANE_PLAYER_Y - 10, 12, burstColors, 100);
+      spawnFloatText(1, snowX, LANE_PLAYER_Y - 24, badge, txtColor);
       audioRef.current?.playCoin();
     }
 
@@ -883,7 +898,11 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
       isMe: boolean
     ) => {
       const vw = virtualWRef.current;
-      const palette = BIOME_PALETTES[state.biome];
+      const basePalette = BIOME_PALETTES[state.biome];
+      const activeCustomTheme = seasonalThemeRef.current === 'ai_custom' ? customThemeRef.current : null;
+      const palette = activeCustomTheme
+        ? applyCustomThemeToPalette(basePalette, activeCustomTheme)
+        : basePalette;
       const cx = Math.round(vw / 2);
 
       octx.save();
@@ -911,7 +930,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
 
       const activeDuelTheme = seasonalThemeRef.current;
       const baseY = Math.round(LANE_PLAYER_Y + vis.scrollY + SEG_H / 2);
-      drawForestGround(octx, vw, HALF_H, cx, baseY, TRUNK_W, palette, time, activeDuelTheme);
+      drawForestGround(octx, vw, HALF_H, cx, baseY, TRUNK_W, palette, time, activeDuelTheme, activeCustomTheme);
 
       // Branches & coins
       for (const seg of state.segments) {
@@ -931,7 +950,8 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
             palette,
             time,
             isDanger ? 1 : 0,
-            activeDuelTheme
+            activeDuelTheme,
+            activeCustomTheme
           );
         }
         if (seg.coin) {
@@ -940,7 +960,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
         }
         if (seg.snowflake) {
           const snowX = cx + (seg.snowflake === 'left' ? -PLAYER_OFFSET_X - 2 : PLAYER_OFFSET_X + 2);
-          drawSeasonalPickup(octx, snowX, segY + SEG_H * 0.52, time, seasonalThemeRef.current);
+          drawSeasonalPickup(octx, snowX, segY + SEG_H * 0.52, time, activeDuelTheme, activeCustomTheme);
         }
         if (seg.soul) {
           const soulX = cx + (seg.soul === 'left' ? -PLAYER_OFFSET_X - 2 : PLAYER_OFFSET_X + 2);
@@ -1065,7 +1085,7 @@ export const DuelArena: React.FC<DuelArenaProps> = ({
 
       // Lightweight seasonal & soul atmosphere overlays
       if (seasonalThemeRef.current !== 'none') {
-        drawSeasonalAtmosphere(octx, vw, HALF_H, time, seasonalThemeRef.current);
+        drawSeasonalAtmosphere(octx, vw, HALF_H, time, seasonalThemeRef.current, activeCustomTheme);
       }
       if (soulActiveRef.current) {
         drawSoulAtmosphere(octx, vw, HALF_H, time);

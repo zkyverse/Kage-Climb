@@ -8,6 +8,11 @@ import {
 } from './logic';
 import { EmoteId, getEmoteDef } from './emotes';
 import type { SeasonalThemeId } from './events';
+import {
+  CustomThemeBlueprint,
+  applyCustomThemeToPalette,
+  getPickupBadgeSymbol,
+} from './themeBlueprint';
 import { NinjaSkinId, getNinjaSkin } from './skins';
 import {
   BIOME_PALETTES,
@@ -123,6 +128,7 @@ export class KageClimbEngine {
   private snowActive = false;
   private soulActive = false;
   private seasonalTheme: SeasonalThemeId = 'none';
+  private customTheme: CustomThemeBlueprint | null = null;
   private activeEmote: { id: EmoteId; remaining: number; duration: number } | null = null;
   private runSummary: RunSummary | null = null;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -283,11 +289,13 @@ export class KageClimbEngine {
     snowActive: boolean;
     soulActive?: boolean;
     seasonalTheme?: SeasonalThemeId;
+    customTheme?: CustomThemeBlueprint | null;
   }): void {
     this.coinMultiplier = opts.coinMultiplier;
     this.snowActive = opts.snowActive;
     this.soulActive = Boolean(opts.soulActive);
     this.seasonalTheme = opts.seasonalTheme ?? (opts.snowActive ? 'snow' : 'none');
+    this.customTheme = this.seasonalTheme === 'ai_custom' ? opts.customTheme ?? null : null;
   }
 
   public triggerEmote(emoteId: EmoteId): void {
@@ -550,8 +558,14 @@ export class KageClimbEngine {
 
     if (result.collectedSnowflake) {
       const cx = this.virtualW / 2 + this.playerJumpTargetX;
-      this.spawnBurst(cx, PLAYER_SCREEN_Y - 10, 12, ['#d0ebff', '#74c0fc', '#ffffff'], 105);
-      this.spawnFloatingText(cx, PLAYER_SCREEN_Y - 22, '❄+1', '#a5d8ff');
+      const ct = this.seasonalTheme === 'ai_custom' ? this.customTheme : null;
+      const burstColors = ct
+        ? [ct.pickupPrimary, ct.pickupSecondary, '#ffffff']
+        : ['#d0ebff', '#74c0fc', '#ffffff'];
+      const badge = ct ? `${getPickupBadgeSymbol(ct.pickupShape)}+1` : '❄+1';
+      const txtColor = ct ? ct.pickupSecondary : '#a5d8ff';
+      this.spawnBurst(cx, PLAYER_SCREEN_Y - 10, 12, burstColors, 105);
+      this.spawnFloatingText(cx, PLAYER_SCREEN_Y - 22, badge, txtColor);
       this.audio.playCoin();
     }
 
@@ -858,7 +872,11 @@ export class KageClimbEngine {
     const octx = this.offCtx;
     const w = this.virtualW;
     const h = this.virtualH;
-    const palette = BIOME_PALETTES[this.state.biome];
+    const basePalette = BIOME_PALETTES[this.state.biome];
+    const palette =
+      this.seasonalTheme === 'ai_custom' && this.customTheme
+        ? applyCustomThemeToPalette(basePalette, this.customTheme)
+        : basePalette;
     const centerX = Math.round(w / 2);
 
     // Subtle decaying trauma shake
@@ -891,8 +909,9 @@ export class KageClimbEngine {
 
     // Full-width lush forest floor, roots, and seasonal ground landmarks
     const activeTheme = this.seasonalTheme !== 'none' ? this.seasonalTheme : this.snowActive ? 'snow' : 'none';
+    const activeCustomTheme = activeTheme === 'ai_custom' ? this.customTheme : null;
     const baseScreenY = Math.round(PLAYER_SCREEN_Y + this.scrollY + SEG_H / 2);
-    drawForestGround(octx, w, h, centerX, baseScreenY, TRUNK_W, palette, this.animTime, activeTheme);
+    drawForestGround(octx, w, h, centerX, baseScreenY, TRUNK_W, palette, this.animTime, activeTheme, activeCustomTheme);
 
     // 4. Draw branches & gold shuriken coins
     for (const seg of this.state.segments) {
@@ -912,7 +931,8 @@ export class KageClimbEngine {
           palette,
           this.animTime,
           isNextHazard ? 1 : 0,
-          activeTheme
+          activeTheme,
+          activeCustomTheme
         );
       }
 
@@ -925,7 +945,7 @@ export class KageClimbEngine {
       if (seg.snowflake) {
         const snowX = centerX + (seg.snowflake === 'left' ? -PLAYER_OFFSET_X - 4 : PLAYER_OFFSET_X + 4);
         const snowY = segY + SEG_H * 0.52;
-        drawSeasonalPickup(octx, snowX, snowY, this.animTime, this.seasonalTheme);
+        drawSeasonalPickup(octx, snowX, snowY, this.animTime, activeTheme, activeCustomTheme);
       }
 
       if (seg.soul) {
@@ -1052,7 +1072,7 @@ export class KageClimbEngine {
 
     // 9. Foreground ambient petals / seasonal & soul atmospheres
     if (this.seasonalTheme !== 'none') {
-      drawSeasonalAtmosphere(octx, w, h, this.animTime, this.seasonalTheme);
+      drawSeasonalAtmosphere(octx, w, h, this.animTime, this.seasonalTheme, this.customTheme);
     } else if (this.snowActive) {
       drawSeasonalAtmosphere(octx, w, h, this.animTime, 'snow');
     } else if (!this.soulActive) {

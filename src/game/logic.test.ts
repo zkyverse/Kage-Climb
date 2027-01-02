@@ -44,10 +44,17 @@ import {
 import {
   DEFAULT_GLOBAL_EVENTS,
   getEffectiveCoinRainState,
+  getEffectiveSeasonalEvent,
   isGuildMissionActive,
   isSnowEventActive,
   isSoulEventActive,
 } from './events';
+import {
+  DEFAULT_CUSTOM_THEME,
+  applyCustomThemeToPalette,
+  getPickupBadgeSymbol,
+  sanitizeCustomThemeBlueprint,
+} from './themeBlueprint';
 import {
   DEFAULT_SHOP_BUNDLES,
   NINJA_SKINS,
@@ -1906,3 +1913,117 @@ test('chat timestamps, 5-minute grouping, friend duel invite tags, and GM bot ma
   assert.ok(highRush.every((e) => e.timeMs >= 12500));
   assert.ok(Math.min(...highRush.map((e) => e.timeMs)) < 14000);
 });
+
+test('AI custom monthly theme sanitizer, palette override, and pickupEnabled gating work properly', () => {
+  const dirty = sanitizeCustomThemeBlueprint({
+    title: '   Kerajaan    Air    Bawah   Laut   Sangat   Panjang   Sekali   Bro   ',
+    description: 'Istana karang bercahaya.',
+    tokenName: 'Mutiara Super Panjang',
+    pickupEnabled: false,
+    particle: 'bubbles',
+    prop: 'coral_castle',
+    garland: 'bubbles',
+    pickupShape: 'invalid_shape',
+    skyTop: '#0A2540',
+    skyMid: 'not-a-hex',
+    skyBottom: '#1ca3ec',
+    accentPrimary: '#00f5d4',
+    branchTintEnabled: true,
+    branchTint: '#66d9e8',
+  });
+  assert.ok(dirty.title.length <= 42);
+  assert.ok(dirty.tokenName.length <= 18);
+  assert.equal(dirty.pickupEnabled, false);
+  assert.equal(dirty.particle, 'bubbles');
+  assert.equal(dirty.prop, 'coral_castle');
+  assert.equal(dirty.garland, 'bubbles');
+  assert.equal(dirty.pickupShape, DEFAULT_CUSTOM_THEME.pickupShape);
+  assert.equal(dirty.skyTop, '#0a2540');
+  assert.equal(dirty.skyMid, DEFAULT_CUSTOM_THEME.skyMid);
+  assert.equal(dirty.skyBottom, '#1ca3ec');
+  assert.equal(getPickupBadgeSymbol('heart'), '♥');
+  assert.equal(getPickupBadgeSymbol('pearl'), '●');
+
+  // Wallpaper-only custom theme sets pickupEnabled: false in getEffectiveSeasonalEvent
+  const now = Date.UTC(2027, 1, 14, 10, 0, 0);
+  const wallpaperEvent = getEffectiveSeasonalEvent(
+    {
+      ...DEFAULT_GLOBAL_EVENTS,
+      seasonalEvent: {
+        active: true,
+        theme: 'ai_custom',
+        title: dirty.title,
+        tokenName: dirty.tokenName,
+        untilMs: null,
+        customTheme: dirty,
+      },
+    },
+    now
+  );
+  assert.equal(wallpaperEvent.active, true);
+  assert.equal(wallpaperEvent.theme, 'ai_custom');
+  assert.equal(wallpaperEvent.pickupEnabled, false);
+  assert.ok(wallpaperEvent.customTheme);
+
+  // Collectible Valentine theme enables pickups
+  const loveTheme = sanitizeCustomThemeBlueprint({
+    ...DEFAULT_CUSTOM_THEME,
+    title: 'Festival Valentine',
+    tokenName: 'Love',
+    pickupEnabled: true,
+    particle: 'hearts',
+    prop: 'heart_arch',
+    garland: 'hearts',
+    pickupShape: 'heart',
+  });
+  const loveEvent = getEffectiveSeasonalEvent(
+    {
+      ...DEFAULT_GLOBAL_EVENTS,
+      seasonalEvent: {
+        active: true,
+        theme: 'ai_custom',
+        title: loveTheme.title,
+        tokenName: loveTheme.tokenName,
+        untilMs: null,
+        customTheme: loveTheme,
+      },
+    },
+    now
+  );
+  assert.equal(loveEvent.active, true);
+  assert.equal(loveEvent.pickupEnabled, true);
+  assert.equal(loveEvent.tokenName, 'Love');
+
+  // Palette override replaces sky/ground/mountain colors without mutating base
+  const basePalette = {
+    skyTop: '#111111',
+    skyMid: '#222222',
+    skyBottom: '#333333',
+    sunCore: '#444444',
+    sunRim: '#555555',
+    cloud: '#666666',
+    mountainFar: '#777777',
+    mountainNear: '#888888',
+    bambooFar: '#999999',
+    bambooNear: '#aaaaaa',
+    barkBase: '#553322',
+    barkMid: '#442211',
+    barkDark: '#221100',
+    barkHighlight: '#775544',
+    barkMoss: '#336633',
+    leafDark: '#114411',
+    leafMid: '#226622',
+    leafLight: '#33aa33',
+    earthDark: '#110000',
+    earthMid: '#220000',
+    petal: '#ff99cc',
+    star: '#ffffcc',
+    fog: 'rgba(0,0,0,0.1)',
+  };
+  const swapped = applyCustomThemeToPalette(basePalette, dirty);
+  assert.equal(swapped.skyTop, '#0a2540');
+  assert.equal(swapped.skyBottom, '#1ca3ec');
+  assert.equal(swapped.leafLight, '#66d9e8');
+  assert.equal(basePalette.skyTop, '#111111');
+});
+
